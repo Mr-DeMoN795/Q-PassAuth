@@ -1,7 +1,0 @@
-TOTP Accounts
-id,accountName,secretKey,issuer,username,password,notes,createdAt,lastModified
-test-totp-1,Test Google,JBSWY3DPEHPK3PXP,Google,test@example.com,,Test TOTP account,1703123456789,1703123456789
-
-Passwords
-id,title,username,password,url,notes,category,createdAt,lastModified
-test-password-1,Test Website,testuser,testpassword123,https://example.com,Test password entry,Test,1703123456789,1703123456789 
