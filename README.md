@@ -2,9 +2,10 @@
 
 A secure, offline TOTP (Time-based One-Time Password) authenticator app for Android, built with Kotlin and Jetpack Compose.
 
- <picture>
-    <img  src="[https://ik.imagekit.io/clvzfqdyy/TOTP.png?updatedAt=1754099646756)" />
-  </picture>
+![TOTP](https://ik.imagekit.io/clvzfqdyy/TOTP.png?updatedAt=1754099646756)
+![](https://ik.imagekit.io/clvzfqdyy/Pass.png?updatedAt=1754099646750)
+![](https://ik.imagekit.io/clvzfqdyy/Pass2.png?updatedAt=1754099646688)
+![](https://ik.imagekit.io/clvzfqdyy/Pass3.png?updatedAt=1754099646843)
 
 ## Features
 
