@@ -3,7 +3,7 @@
 A secure, offline TOTP (Time-based One-Time Password) authenticator app for Android, built with Kotlin and Jetpack Compose.
 
  <picture>
-    <img  src="https://api.star-history.com/svg?repos=Vendicated/Vencord&type=Timeline](https://ik.imagekit.io/clvzfqdyy/TOTP.png?updatedAt=1754099646756">
+    <img  src="[https://ik.imagekit.io/clvzfqdyy/TOTP.png?updatedAt=1754099646756)">
   </picture>
 
 ## Features
