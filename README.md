@@ -31,18 +31,31 @@ A secure, offline TOTP (Time-based One-Time Password) authenticator app for Andr
 
 ### File Structure
 ```
-app/src/main/java/com/example/athu/
-├── data/
-│   └── TotpAccount.kt          # Data class for TOTP accounts
-├── ui/
-│   ├── AuthViewModel.kt         # ViewModel for app state management
-│   └── components/
-│       ├── AccountCard.kt       # UI component for displaying accounts
-│       └── AddAccountDialog.kt  # Dialog for adding new accounts
-├── util/
-│   ├── TotpGenerator.kt         # TOTP generation logic
-│   └── CsvStorage.kt           # CSV file storage utility
-└── MainActivity.kt              # Main app entry point
+Q-PassAuth/
+├── .gitignore
+├── README.md
+├── LICENSE
+├── app/
+│   ├── src/
+│   │   ├── main/
+│   │   │   ├── AndroidManifest.xml
+│   │   │   ├── java/com/qpassauth/
+│   │   │   │   ├── MainActivity.kt
+│   │   │   │   ├── ui/
+│   │   │   │   ├── data/
+│   │   │   │   ├── utils/
+│   │   │   │   └── viewmodel/
+│   │   │   └── res/
+│   │   │       ├── layout/
+│   │   │       ├── values/
+│   │   │       └── drawable/
+├── build.gradle (project level)
+├── app/build.gradle (module level)
+└── docs/
+    ├── ARCHITECTURE.md
+    ├── FEATURES.md
+    └── UI_DESIGN.md
+
 ```
 
 ## Usage
