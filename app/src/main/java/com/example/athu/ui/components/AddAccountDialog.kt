@@ -1,110 +1,135 @@
 package com.example.athu.ui.components
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
+import com.example.athu.data.TotpAccount
+import com.example.athu.ui.theme.*
 
 @Composable
 fun AddAccountDialog(
+    initialAccount: TotpAccount? = null,
     onDismiss: () -> Unit,
-    onAdd: (accountName: String, secretKey: String, issuer: String) -> Unit
+    onSave: (accountName: String, secretKey: String, issuer: String) -> Unit
 ) {
-    var accountName by remember { mutableStateOf("") }
-    var secretKey by remember { mutableStateOf("") }
-    var issuer by remember { mutableStateOf("") }
-    var isAccountNameError by remember { mutableStateOf(false) }
-    var isSecretKeyError by remember { mutableStateOf(false) }
-    
+    var accountName by remember { mutableStateOf(initialAccount?.accountName ?: "") }
+    var secretKey by remember { mutableStateOf(initialAccount?.secretKey ?: "") }
+    var issuer by remember { mutableStateOf(initialAccount?.issuer ?: "") }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
+
     Dialog(onDismissRequest = onDismiss) {
-        Card(
+        Surface(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(16.dp),
-            elevation = CardDefaults.cardElevation(defaultElevation = 8.dp)
+                .padding(horizontal = 4.dp),
+            shape = RoundedCornerShape(28.dp),
+            color = Color(0xFF22242E),
+            tonalElevation = 6.dp,
+            border = CardDefaults.outlinedCardBorder().copy(
+                brush = androidx.compose.ui.graphics.SolidColor(MaterialTheme.colorScheme.outlineVariant),
+                width = 1.dp
+            )
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(16.dp)
+                    .padding(24.dp)
             ) {
                 Text(
-                    text = "Add TOTP Account",
-                    style = MaterialTheme.typography.headlineSmall
+                    text = if (initialAccount == null) "Add TOTP Account" else "Edit TOTP Account",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.onSurface
                 )
-                
-                Spacer(modifier = Modifier.height(16.dp))
-                
-                OutlinedTextField(
+
+                Spacer(modifier = Modifier.height(20.dp))
+
+                StyledInputField(
                     value = accountName,
-                    onValueChange = { 
+                    onValueChange = {
                         accountName = it
-                        isAccountNameError = false
+                        errorMessage = null
                     },
-                    label = { Text("Account Name") },
-                    isError = isAccountNameError,
-                    modifier = Modifier.fillMaxWidth()
+                    label = "Account Name (e.g. Google, Discord)"
                 )
-                
-                Spacer(modifier = Modifier.height(8.dp))
-                
-                OutlinedTextField(
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                StyledInputField(
                     value = secretKey,
-                    onValueChange = { 
-                        secretKey = it.uppercase()
-                        isSecretKeyError = false
+                    onValueChange = {
+                        secretKey = it.uppercase().replace(" ", "")
+                        errorMessage = null
                     },
-                    label = { Text("Secret Key (Base32)") },
-                    isError = isSecretKeyError,
-                    modifier = Modifier.fillMaxWidth()
+                    label = "Secret Key (Base32)"
                 )
-                
-                Spacer(modifier = Modifier.height(8.dp))
-                
-                OutlinedTextField(
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                StyledInputField(
                     value = issuer,
                     onValueChange = { issuer = it },
-                    label = { Text("Issuer (Optional)") },
-                    modifier = Modifier.fillMaxWidth()
+                    label = "Issuer (optional)"
                 )
-                
-                Spacer(modifier = Modifier.height(16.dp))
-                
+
+                if (errorMessage != null) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = errorMessage ?: "",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(24.dp))
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    TextButton(onClick = onDismiss) {
-                        Text("Cancel")
+                    TextButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.minimumInteractiveComponentSize()
+                    ) {
+                        Text(
+                            text = "Cancel",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = M3CodeBlue
+                        )
                     }
-                    
                     Spacer(modifier = Modifier.width(8.dp))
-                    
                     Button(
                         onClick = {
-                            var hasError = false
-                            
-                            if (accountName.isBlank()) {
-                                isAccountNameError = true
-                                hasError = true
+                            when {
+                                accountName.isBlank() -> errorMessage = "Account name is required"
+                                secretKey.isBlank() -> errorMessage = "Secret key is required"
+                                else -> {
+                                    onSave(accountName.trim(), secretKey.trim(), issuer.trim())
+                                }
                             }
-                            
-                            if (secretKey.isBlank()) {
-                                isSecretKeyError = true
-                                hasError = true
-                            }
-                            
-                            if (!hasError) {
-                                onAdd(accountName.trim(), secretKey.trim(), issuer.trim())
-                            }
-                        }
+                        },
+                        shape = RoundedCornerShape(20.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = M3CodeBlue,
+                            contentColor = Color(0xFF0F172A)
+                        ),
+                        contentPadding = PaddingValues(horizontal = 24.dp, vertical = 10.dp)
                     ) {
-                        Text("Add")
+                        Text(
+                            text = "Save",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold
+                        )
                     }
                 }
             }
         }
     }
-} 
+}

@@ -1,0 +1,8 @@
+{
+  "name": "Q-PassAuth",
+  "description": "Cyber-themed two-factor authentication (TOTP) and password manager suite",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

@@ -1,0 +1,6 @@
+{
+  "summary":  "Comprehensive plan to overhaul Q-PassAuth's UI and layout to match the provided screenshots with a cyber dark obsidian theme, glowing crimson/ruby red accents, and latest Android Material 3 design guidelines. Includes app lock screen with PIN/biometrics, top tab navigation, enhanced TOTP & Password cards, edit dialogs, and extended password/passphrase/PIN generator.",
+  "updatedAt":  "2026-11-07T17:43:46.781810794Z",
+  "requestFeedback":  true,
+  "userFacing":  true
+}

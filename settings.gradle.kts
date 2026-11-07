@@ -19,5 +19,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "Athu"
+rootProject.name = "Q-PassAuth"
 include(":app")
