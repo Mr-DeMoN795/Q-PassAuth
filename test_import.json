@@ -1,0 +1,30 @@
+{
+  "version": "1.0",
+  "timestamp": 1703123456789,
+  "totpAccounts": [
+    {
+      "id": "test-totp-1",
+      "accountName": "Test Google",
+      "secretKey": "JBSWY3DPEHPK3PXP",
+      "issuer": "Google",
+      "username": "test@example.com",
+      "password": "",
+      "notes": "Test TOTP account",
+      "createdAt": 1703123456789,
+      "lastModified": 1703123456789
+    }
+  ],
+  "passwords": [
+    {
+      "id": "test-password-1",
+      "title": "Test Website",
+      "username": "testuser",
+      "password": "testpassword123",
+      "url": "https://example.com",
+      "notes": "Test password entry",
+      "category": "Test",
+      "createdAt": 1703123456789,
+      "lastModified": 1703123456789
+    }
+  ]
+} 
