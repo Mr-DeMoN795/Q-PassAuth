@@ -19,5 +19,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "Q-PassAuth"
+rootProject.name = "Offline Password Manager"
 include(":app")

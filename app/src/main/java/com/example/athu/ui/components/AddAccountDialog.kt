@@ -13,6 +13,12 @@ import androidx.compose.ui.window.Dialog
 import com.example.athu.data.TotpAccount
 import com.example.athu.ui.theme.*
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.ui.zIndex
+
 @Composable
 fun AddAccountDialog(
     initialAccount: TotpAccount? = null,
@@ -24,11 +30,30 @@ fun AddAccountDialog(
     var issuer by remember { mutableStateOf(initialAccount?.issuer ?: "") }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
-    Dialog(onDismissRequest = onDismiss) {
+    BackHandler(onBack = onDismiss)
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .zIndex(100f)
+            .background(Color(0x99000000))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onDismiss
+            ),
+        contentAlignment = Alignment.Center
+    ) {
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 4.dp),
+                .widthIn(max = 480.dp)
+                .padding(horizontal = 20.dp)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = { /* Intercept clicks on card */ }
+                ),
             shape = RoundedCornerShape(28.dp),
             color = Color(0xFF22242E),
             tonalElevation = 6.dp,

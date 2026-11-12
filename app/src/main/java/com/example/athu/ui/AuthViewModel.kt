@@ -9,9 +9,16 @@ import com.example.athu.data.PasswordEntry
 import com.example.athu.data.TotpAccount
 import com.example.athu.util.BackupManager
 import com.example.athu.util.CsvStorage
+import com.example.athu.util.DriveBackupFrequency
+import com.example.athu.util.DriveBackupPreferences
+import com.example.athu.util.DriveBackupWorker
+import com.example.athu.util.DriveCryptoManager
 import com.example.athu.util.FileManager
+import com.example.athu.util.GoogleDriveClient
 import com.example.athu.util.PasswordGenerator
 import com.example.athu.util.TotpGenerator
+import com.example.athu.util.UniversalBackupHandler
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -23,6 +30,42 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
     private val backupManager = BackupManager(application)
     private val fileManager = FileManager(application)
     private val prefs: SharedPreferences = application.getSharedPreferences("q_passauth_prefs", Context.MODE_PRIVATE)
+    private val drivePrefs = DriveBackupPreferences(application)
+
+    // Google Drive Cloud Backup States
+    private val _isDriveConnected = MutableStateFlow(!drivePrefs.connectedEmail.isNullOrBlank())
+    val isDriveConnected: StateFlow<Boolean> = _isDriveConnected.asStateFlow()
+
+    private val _connectedDriveEmail = MutableStateFlow(drivePrefs.connectedEmail)
+    val connectedDriveEmail: StateFlow<String?> = _connectedDriveEmail.asStateFlow()
+
+    private val _connectedDriveDisplayName = MutableStateFlow(drivePrefs.connectedDisplayName)
+    val connectedDriveDisplayName: StateFlow<String?> = _connectedDriveDisplayName.asStateFlow()
+
+    private val _connectedDrivePhotoUrl = MutableStateFlow(drivePrefs.connectedPhotoUrl)
+    val connectedDrivePhotoUrl: StateFlow<String?> = _connectedDrivePhotoUrl.asStateFlow()
+
+    private val _lastDriveBackupTime = MutableStateFlow(drivePrefs.lastBackupTimeMillis)
+    val lastDriveBackupTime: StateFlow<Long> = _lastDriveBackupTime.asStateFlow()
+
+    private val _driveBackupFrequency = MutableStateFlow(drivePrefs.backupFrequency)
+    val driveBackupFrequency: StateFlow<DriveBackupFrequency> = _driveBackupFrequency.asStateFlow()
+
+    private val _isDriveSyncing = MutableStateFlow(false)
+    val isDriveSyncing: StateFlow<Boolean> = _isDriveSyncing.asStateFlow()
+
+    private val _driveSyncMessage = MutableStateFlow<String?>(drivePrefs.lastSyncStatusMessage)
+    val driveSyncMessage: StateFlow<String?> = _driveSyncMessage.asStateFlow()
+
+    private val _recoverableAuthIntent = MutableStateFlow<android.content.Intent?>(null)
+    val recoverableAuthIntent: StateFlow<android.content.Intent?> = _recoverableAuthIntent.asStateFlow()
+
+    enum class PendingDriveAction { NONE, BACKUP, RESTORE }
+    var pendingDriveAction: PendingDriveAction = PendingDriveAction.NONE
+
+    fun clearRecoverableAuthIntent() {
+        _recoverableAuthIntent.value = null
+    }
 
     // TOTP Accounts
     private val _totpAccounts = MutableStateFlow<List<TotpAccount>>(emptyList())
@@ -98,16 +141,11 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun loadData() {
-        val demoAccountNames = setOf("Instagram", "no.ip", "Discord", "visa", "Amazon")
-        val demoPasswordTitles = setOf("MadfooatCom.dreamtechs.com", "account.riotgames.com", "accounts.bethesda.net")
-
-        // Load existing stored entries and ensure any virtual/demo entries are purged
-        val loadedAccounts = csvStorage.loadTotpAccounts().filterNot { it.accountName in demoAccountNames }
-        val loadedPasswords = csvStorage.loadPasswords().filterNot { it.title in demoPasswordTitles }
+        val loadedAccounts = csvStorage.loadTotpAccounts()
+        val loadedPasswords = csvStorage.loadPasswords()
 
         _totpAccounts.value = loadedAccounts
         _passwords.value = loadedPasswords
-        saveData()
     }
 
     private fun saveData() {
@@ -175,6 +213,34 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
 
     fun deletePassword(password: PasswordEntry) {
         _passwords.value = _passwords.value.filter { it.id != password.id }
+        saveData()
+    }
+
+    fun deleteMultiplePasswords(ids: Set<String>) {
+        if (ids.isEmpty()) return
+        _passwords.value = _passwords.value.filter { it.id !in ids }
+        saveData()
+    }
+
+    fun restoreMultiplePasswords(passwordsToRestore: List<PasswordEntry>) {
+        if (passwordsToRestore.isEmpty()) return
+        val existingIds = _passwords.value.map { it.id }.toSet()
+        val uniqueToRestore = passwordsToRestore.filter { it.id !in existingIds }
+        _passwords.value = _passwords.value + uniqueToRestore
+        saveData()
+    }
+
+    fun deleteMultipleTotpAccounts(ids: Set<String>) {
+        if (ids.isEmpty()) return
+        _totpAccounts.value = _totpAccounts.value.filter { it.id !in ids }
+        saveData()
+    }
+
+    fun restoreMultipleTotpAccounts(accountsToRestore: List<TotpAccount>) {
+        if (accountsToRestore.isEmpty()) return
+        val existingIds = _totpAccounts.value.map { it.id }.toSet()
+        val uniqueToRestore = accountsToRestore.filter { it.id !in existingIds }
+        _totpAccounts.value = _totpAccounts.value + uniqueToRestore
         saveData()
     }
 
@@ -291,87 +357,66 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
         return PasswordGenerator.generatePin(length)
     }
 
-    // Backup & Restore
+    // Universal Backup & Restore
     fun exportToJson(): String = backupManager.exportToJson(_totpAccounts.value, _passwords.value)
     fun exportToCsv(): String = backupManager.exportToCsv(_totpAccounts.value, _passwords.value)
+    fun exportToBitwardenCsv(): String = backupManager.exportToBitwardenCsv(_totpAccounts.value, _passwords.value)
 
-    fun importFromJson(jsonData: String): Boolean {
+    fun importFromContent(content: String): Boolean {
         return try {
-            val backupData = backupManager.importFromJson(jsonData)
-            if (backupData != null) {
+            val backupData = backupManager.importAny(content)
+            if (backupData != null && (backupData.totpAccounts.isNotEmpty() || backupData.passwords.isNotEmpty())) {
                 mergeAndSaveData(backupData.totpAccounts, backupData.passwords)
             } else {
                 false
             }
         } catch (e: Exception) {
+            e.printStackTrace()
             false
         }
     }
 
-    fun importFromCsv(csvData: String): Boolean {
-        return try {
-            val lines = csvData.trim().split("\n")
-            if (lines.size < 2) return false
-
-            val totpAccounts = mutableListOf<TotpAccount>()
-            val passwords = mutableListOf<PasswordEntry>()
-            var currentSection = ""
-
-            for (line in lines) {
-                val trimmed = line.trim()
-                when {
-                    trimmed.contains("TOTP Accounts") -> currentSection = "TOTP"
-                    trimmed.contains("Passwords") -> currentSection = "PASSWORDS"
-                    trimmed.startsWith("id,") -> continue
-                    currentSection == "TOTP" && trimmed.contains(",") -> {
-                        val parts = trimmed.split(",")
-                        if (parts.size >= 4) {
-                            totpAccounts.add(
-                                TotpAccount(
-                                    id = parts[0].trim(),
-                                    accountName = parts[1].trim(),
-                                    secretKey = parts[2].trim(),
-                                    issuer = parts[3].trim()
-                                )
-                            )
-                        }
-                    }
-                    currentSection == "PASSWORDS" && trimmed.contains(",") -> {
-                        val parts = trimmed.split(",")
-                        if (parts.size >= 4) {
-                            passwords.add(
-                                PasswordEntry(
-                                    id = parts[0].trim(),
-                                    title = parts[1].trim(),
-                                    username = parts[2].trim(),
-                                    password = parts[3].trim(),
-                                    url = if (parts.size > 4) parts[4].trim() else "",
-                                    notes = if (parts.size > 5) parts[5].trim() else "",
-                                    category = if (parts.size > 6) parts[6].trim() else "Imported"
-                                )
-                            )
-                        }
-                    }
-                }
-            }
-            mergeAndSaveData(totpAccounts, passwords)
-        } catch (e: Exception) {
-            false
-        }
-    }
+    fun importFromJson(jsonData: String): Boolean = importFromContent(jsonData)
+    fun importFromCsv(csvData: String): Boolean = importFromContent(csvData)
 
     private fun mergeAndSaveData(newAccounts: List<TotpAccount>, newPasswords: List<PasswordEntry>): Boolean {
         val existingAccounts = _totpAccounts.value.toMutableList()
         val existingPasswords = _passwords.value.toMutableList()
 
         newAccounts.forEach { newAcc ->
-            if (!existingAccounts.any { it.accountName.equals(newAcc.accountName, ignoreCase = true) }) {
+            val index = existingAccounts.indexOfFirst {
+                it.accountName.equals(newAcc.accountName, ignoreCase = true)
+            }
+            if (index >= 0) {
+                val existing = existingAccounts[index]
+                existingAccounts[index] = existing.copy(
+                    secretKey = newAcc.secretKey.ifBlank { existing.secretKey },
+                    issuer = newAcc.issuer.ifBlank { existing.issuer },
+                    username = newAcc.username.ifBlank { existing.username },
+                    password = newAcc.password.ifBlank { existing.password },
+                    notes = newAcc.notes.ifBlank { existing.notes },
+                    lastModified = System.currentTimeMillis()
+                )
+            } else {
                 existingAccounts.add(newAcc)
             }
         }
 
         newPasswords.forEach { newPass ->
-            if (!existingPasswords.any { it.title.equals(newPass.title, ignoreCase = true) && it.username == newPass.username }) {
+            val index = existingPasswords.indexOfFirst {
+                it.title.equals(newPass.title, ignoreCase = true) &&
+                it.username.equals(newPass.username, ignoreCase = true)
+            }
+            if (index >= 0) {
+                val existing = existingPasswords[index]
+                existingPasswords[index] = existing.copy(
+                    password = newPass.password.ifBlank { existing.password },
+                    url = newPass.url.ifBlank { existing.url },
+                    notes = newPass.notes.ifBlank { existing.notes },
+                    category = newPass.category.ifBlank { existing.category },
+                    lastModified = System.currentTimeMillis()
+                )
+            } else {
                 existingPasswords.add(newPass)
             }
         }
@@ -384,10 +429,15 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
 
     fun createExportIntent(format: String): android.content.Intent {
         val timestamp = System.currentTimeMillis()
-        val filename = "q_passauth_backup_$timestamp.$format"
-        val mimeType = when (format) {
-            "json" -> "application/json"
-            "csv" -> "text/csv"
+        val filename = when (format) {
+            "bitwarden" -> "passauth_bitwarden_export_$timestamp.csv"
+            "csv" -> "passauth_universal_export_$timestamp.csv"
+            "json" -> "offline_password_manager_backup_$timestamp.json"
+            else -> "passauth_backup_$timestamp.$format"
+        }
+        val mimeType = when {
+            format == "json" -> "application/json"
+            format.contains("csv") || format == "bitwarden" -> "text/csv"
             else -> "text/plain"
         }
         return fileManager.createFileIntent(filename, mimeType)
@@ -395,6 +445,255 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
 
     fun createImportIntent(): android.content.Intent {
         return fileManager.openFileIntent("*/*")
+    }
+
+    fun onGoogleAccountConnected(email: String, accountId: String, displayName: String?, photoUrl: String? = null) {
+        drivePrefs.isDriveBackupEnabled = true
+        drivePrefs.connectedEmail = email
+        drivePrefs.connectedAccountId = accountId
+        drivePrefs.connectedDisplayName = displayName
+        drivePrefs.connectedPhotoUrl = photoUrl
+        _isDriveConnected.value = true
+        _connectedDriveEmail.value = email
+        _connectedDriveDisplayName.value = displayName
+        _connectedDrivePhotoUrl.value = photoUrl
+        _driveSyncMessage.value = "Connected as $email"
+        DriveBackupWorker.schedule(getApplication(), drivePrefs.backupFrequency)
+    }
+
+    fun disconnectGoogleDrive() {
+        drivePrefs.clear()
+        _isDriveConnected.value = false
+        _connectedDriveEmail.value = null
+        _connectedDriveDisplayName.value = null
+        _connectedDrivePhotoUrl.value = null
+        _lastDriveBackupTime.value = 0L
+        _driveSyncMessage.value = "Google Drive disconnected"
+        DriveBackupWorker.schedule(getApplication(), DriveBackupFrequency.OFF)
+    }
+
+    fun setDriveBackupFrequency(freq: DriveBackupFrequency) {
+        drivePrefs.backupFrequency = freq
+        _driveBackupFrequency.value = freq
+        DriveBackupWorker.schedule(getApplication(), freq)
+    }
+
+    fun backupToDriveNow(onResult: (Boolean, String) -> Unit) {
+        val email = drivePrefs.connectedEmail
+        val accountId = drivePrefs.connectedAccountId
+        if (email.isNullOrBlank() || accountId.isNullOrBlank()) {
+            onResult(false, "No Google Account connected.")
+            return
+        }
+
+        val pin = _lockPin.value.ifBlank { "0000" }
+
+        val accountsToSave = _totpAccounts.value
+        val passwordsToSave = _passwords.value
+        val totalCount = accountsToSave.size + passwordsToSave.size
+
+        pendingDriveAction = PendingDriveAction.BACKUP
+
+        viewModelScope.launch(Dispatchers.IO) {
+            _isDriveSyncing.value = true
+            _driveSyncMessage.value = "Encrypting $totalCount vault items..."
+            try {
+                val candidateId = email.lowercase().trim()
+                val jsonPayload = UniversalBackupHandler.exportToJson(accountsToSave, passwordsToSave)
+                val encryptedBytes = DriveCryptoManager.encryptPayload(jsonPayload, candidateId, pin)
+
+                val tokenResult = GoogleDriveClient.getAccessToken(getApplication(), email)
+                if (tokenResult.isFailure) {
+                    val ex = tokenResult.exceptionOrNull()
+                    if (ex is com.google.android.gms.auth.UserRecoverableAuthException) {
+                        _recoverableAuthIntent.value = ex.intent
+                        _driveSyncMessage.value = "Waiting for Google Drive permission..."
+                        _isDriveSyncing.value = false
+                        onResult(false, "Please grant Google Drive access permission.")
+                        return@launch
+                    }
+                    val err = ex?.message ?: "Authorization failed"
+                    _driveSyncMessage.value = "Auth failed: $err"
+                    _isDriveSyncing.value = false
+                    onResult(false, "Google Drive authorization failed: $err. Please ensure Google Drive access is allowed.")
+                    return@launch
+                }
+                val token = tokenResult.getOrThrow()
+
+                val existingFile = GoogleDriveClient.findBackupFile(token).getOrNull()
+
+                // SAFETY: If the vault is empty locally and an existing backup is already in Google Drive,
+                // do NOT overwrite the cloud backup with an empty vault!
+                if (totalCount == 0 && existingFile != null && existingFile.sizeBytes > 50) {
+                    _driveSyncMessage.value = "Preserved existing backup"
+                    _isDriveSyncing.value = false
+                    onResult(true, "A backup already exists on your Google Drive. To protect your data, an empty vault will not overwrite it. Tap 'Restore' to load your saved passwords!")
+                    return@launch
+                }
+
+                val uploadResult = GoogleDriveClient.uploadBackup(token, encryptedBytes, existingFile?.id)
+
+                if (uploadResult.isSuccess) {
+                    val now = System.currentTimeMillis()
+                    drivePrefs.lastBackupTimeMillis = now
+                    _lastDriveBackupTime.value = now
+                    val status = if (totalCount == 0) {
+                        "Vault backed up (0 items)"
+                    } else {
+                        "Saved ${passwordsToSave.size} passwords, ${accountsToSave.size} 2FA"
+                    }
+                    drivePrefs.lastSyncStatusMessage = status
+                    _driveSyncMessage.value = status
+                    _isDriveSyncing.value = false
+                    val userMsg = if (totalCount == 0) {
+                        "Vault backed up to Google Drive (Vault currently has 0 items. Add passwords or 2FA codes with '+' first, then tap Backup Now!)"
+                    } else {
+                        "Encrypted vault saved to Google Drive (${passwordsToSave.size} passwords, ${accountsToSave.size} TOTP accounts)!"
+                    }
+                    onResult(true, userMsg)
+                } else {
+                    val err = uploadResult.exceptionOrNull()?.message ?: "Upload failed"
+                    _driveSyncMessage.value = "Upload error: $err"
+                    _isDriveSyncing.value = false
+                    onResult(false, "Upload to Google Drive failed: $err")
+                }
+            } catch (e: Exception) {
+                _driveSyncMessage.value = "Error: ${e.message}"
+                _isDriveSyncing.value = false
+                onResult(false, "Backup error: ${e.message}")
+            }
+        }
+    }
+
+    fun getEncryptedVaultBytes(): ByteArray? {
+        val accountId = drivePrefs.connectedAccountId ?: drivePrefs.connectedEmail ?: return null
+        val pin = _lockPin.value.ifBlank { "0000" }
+        val jsonPayload = UniversalBackupHandler.exportToJson(_totpAccounts.value, _passwords.value)
+        return DriveCryptoManager.encryptPayload(jsonPayload, accountId, pin)
+    }
+
+    fun restoreFromEncryptedBytes(bytes: ByteArray, onResult: (Boolean, String, Int, Int) -> Unit) {
+        val accountId = drivePrefs.connectedAccountId ?: drivePrefs.connectedEmail
+        if (accountId.isNullOrBlank()) {
+            onResult(false, "Please link your Google Account first so we can verify the encryption key.", 0, 0)
+            return
+        }
+        val pin = _lockPin.value.ifBlank { "0000" }
+        val decryptResult = DriveCryptoManager.decryptPayload(bytes, accountId, pin)
+        if (decryptResult.isFailure) {
+            val err = decryptResult.exceptionOrNull()?.message ?: "Decryption failed"
+            onResult(false, err, 0, 0)
+            return
+        }
+        val decryptedJson = decryptResult.getOrThrow()
+        val backupData = UniversalBackupHandler.importAny(decryptedJson)
+        val importedAccounts = backupData?.totpAccounts ?: emptyList()
+        val importedPasswords = backupData?.passwords ?: emptyList()
+
+        mergeAndSaveData(importedAccounts, importedPasswords)
+
+        val status = "Restored ${importedPasswords.size} passwords & ${importedAccounts.size} TOTP accounts"
+        drivePrefs.lastSyncStatusMessage = status
+        _driveSyncMessage.value = status
+        onResult(true, "Successfully restored and decrypted from Google Drive!", importedPasswords.size, importedAccounts.size)
+    }
+
+    fun restoreFromDriveNow(onResult: (Boolean, String, Int, Int) -> Unit) {
+        val email = drivePrefs.connectedEmail
+        val accountId = drivePrefs.connectedAccountId
+        if (email.isNullOrBlank() || accountId.isNullOrBlank()) {
+            onResult(false, "No Google Account connected.", 0, 0)
+            return
+        }
+
+        val pin = _lockPin.value.ifBlank { "0000" }
+
+        pendingDriveAction = PendingDriveAction.RESTORE
+
+        viewModelScope.launch(Dispatchers.IO) {
+            _isDriveSyncing.value = true
+            _driveSyncMessage.value = "Downloading from Drive..."
+            try {
+                val tokenResult = GoogleDriveClient.getAccessToken(getApplication(), email)
+                if (tokenResult.isFailure) {
+                    val ex = tokenResult.exceptionOrNull()
+                    if (ex is com.google.android.gms.auth.UserRecoverableAuthException) {
+                        _recoverableAuthIntent.value = ex.intent
+                        _driveSyncMessage.value = "Waiting for Google Drive permission..."
+                        _isDriveSyncing.value = false
+                        onResult(false, "Please grant Google Drive access permission.", 0, 0)
+                        return@launch
+                    }
+                    val err = ex?.message ?: "Authorization failed"
+                    _driveSyncMessage.value = "Auth failed: $err"
+                    _isDriveSyncing.value = false
+                    onResult(false, "Authorization failed: $err", 0, 0)
+                    return@launch
+                }
+                val token = tokenResult.getOrThrow()
+
+                val file = GoogleDriveClient.findBackupFile(token).getOrNull()
+                if (file == null) {
+                    _driveSyncMessage.value = "No backup file found"
+                    _isDriveSyncing.value = false
+                    onResult(false, "No backup found in Google Drive AppData.", 0, 0)
+                    return@launch
+                }
+
+                _driveSyncMessage.value = "Decrypting vault..."
+                val downloadResult = GoogleDriveClient.downloadBackup(token, file.id)
+                if (downloadResult.isFailure) {
+                    val err = downloadResult.exceptionOrNull()?.message ?: "Download failed"
+                    _driveSyncMessage.value = "Download error: $err"
+                    _isDriveSyncing.value = false
+                    onResult(false, "Download failed: $err", 0, 0)
+                    return@launch
+                }
+                val encryptedBytes = downloadResult.getOrThrow()
+
+                val candidateIds = listOfNotNull(email, accountId, email.lowercase().trim()).filter { it.isNotBlank() }
+                val candidatePins = listOfNotNull(_lockPin.value, "0000").filter { it.isNotBlank() }
+                val decryptResult = DriveCryptoManager.decryptPayloadMulti(encryptedBytes, candidateIds, candidatePins)
+                if (decryptResult.isFailure) {
+                    val err = if (_lockPin.value.isBlank()) {
+                        "Decryption rejected. If your backup was created with a Master PIN, go to Settings -> Set Master PIN, set it, and tap Restore again."
+                    } else {
+                        "Decryption rejected. Please check that you are signed in to the correct Google Account and entered the correct Master PIN."
+                    }
+                    _driveSyncMessage.value = "Decryption failed"
+                    _isDriveSyncing.value = false
+                    onResult(false, err, 0, 0)
+                    return@launch
+                }
+
+                val decryptedJson = decryptResult.getOrThrow()
+                val backupData = UniversalBackupHandler.importAny(decryptedJson)
+                val importedAccounts = backupData?.totpAccounts ?: emptyList()
+                val importedPasswords = backupData?.passwords ?: emptyList()
+                val totalCount = importedAccounts.size + importedPasswords.size
+
+                if (totalCount == 0) {
+                    val status = "Drive backup is empty (0 items found)"
+                    drivePrefs.lastSyncStatusMessage = status
+                    _driveSyncMessage.value = status
+                    _isDriveSyncing.value = false
+                    onResult(true, "Cloud backup was decrypted, but contains 0 items. Please add your passwords or 2FA codes first, then tap 'Backup Now'!", 0, 0)
+                    return@launch
+                }
+
+                mergeAndSaveData(importedAccounts, importedPasswords)
+
+                val status = "Restored ${importedPasswords.size} passwords & ${importedAccounts.size} TOTP accounts"
+                drivePrefs.lastSyncStatusMessage = status
+                _driveSyncMessage.value = status
+                _isDriveSyncing.value = false
+                onResult(true, "Successfully restored ${importedPasswords.size} passwords and ${importedAccounts.size} TOTP accounts!", importedPasswords.size, importedAccounts.size)
+            } catch (e: Exception) {
+                _driveSyncMessage.value = "Restore error: ${e.message}"
+                _isDriveSyncing.value = false
+                onResult(false, "Restore failed: ${e.message}", 0, 0)
+            }
+        }
     }
 
     private fun startTimer() {

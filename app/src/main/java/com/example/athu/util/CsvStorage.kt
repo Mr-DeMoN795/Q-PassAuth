@@ -5,13 +5,12 @@ import com.example.athu.data.TotpAccount
 import com.example.athu.data.PasswordEntry
 import java.io.File
 import java.io.FileWriter
-import java.io.BufferedReader
-import java.io.FileReader
+import java.util.UUID
 
 class CsvStorage(private val context: Context) {
     private val totpFileName = "totp_accounts.csv"
     private val passwordsFileName = "passwords.csv"
-    
+
     // TOTP Accounts Storage
     fun saveTotpAccounts(accounts: List<TotpAccount>) {
         try {
@@ -19,42 +18,69 @@ class CsvStorage(private val context: Context) {
             FileWriter(file).use { writer ->
                 writer.write("id,accountName,secretKey,issuer,username,password,notes,createdAt,lastModified\n")
                 accounts.forEach { account ->
-                    writer.write("${account.id},${account.accountName},${account.secretKey},${account.issuer},")
-                    writer.write("${account.username},${account.password},${account.notes},${account.createdAt},${account.lastModified}\n")
+                    val row = listOf(
+                        account.id,
+                        account.accountName,
+                        account.secretKey,
+                        account.issuer,
+                        account.username,
+                        account.password,
+                        account.notes,
+                        account.createdAt.toString(),
+                        account.lastModified.toString()
+                    )
+                    writer.write(CsvUtils.joinRow(row) + "\n")
                 }
             }
         } catch (e: Exception) {
             e.printStackTrace()
         }
     }
-    
+
     fun loadTotpAccounts(): List<TotpAccount> {
         return try {
             val file = File(context.filesDir, totpFileName)
             if (!file.exists()) {
                 return emptyList()
             }
-            
+
+            val content = file.readText()
+            val rows = CsvUtils.parse(content)
+            if (rows.isEmpty()) return emptyList()
+
+            // Skip header if it matches header keywords
+            val dataRows = if (rows[0].getOrNull(0)?.lowercase() == "id" ||
+                rows[0].getOrNull(1)?.lowercase()?.contains("name") == true) {
+                rows.drop(1)
+            } else {
+                rows
+            }
+
             val accounts = mutableListOf<TotpAccount>()
-            BufferedReader(FileReader(file)).use { reader ->
-                // Skip header
-                reader.readLine()
-                
-                var line: String?
-                while (reader.readLine().also { line = it } != null) {
-                    val parts = line!!.split(",")
-                    if (parts.size >= 9) {
+            for (parts in dataRows) {
+                if (parts.size >= 2) {
+                    val id = parts.getOrNull(0)?.ifBlank { UUID.randomUUID().toString() } ?: UUID.randomUUID().toString()
+                    val accountName = parts.getOrElse(1) { "" }
+                    val secretKey = parts.getOrElse(2) { "" }
+                    val issuer = parts.getOrElse(3) { "" }
+                    val username = parts.getOrElse(4) { "" }
+                    val password = parts.getOrElse(5) { "" }
+                    val notes = parts.getOrElse(6) { "" }
+                    val createdAt = parts.getOrNull(7)?.toLongOrNull() ?: System.currentTimeMillis()
+                    val lastModified = parts.getOrNull(8)?.toLongOrNull() ?: System.currentTimeMillis()
+
+                    if (accountName.isNotBlank() || secretKey.isNotBlank()) {
                         accounts.add(
                             TotpAccount(
-                                id = parts[0],
-                                accountName = parts[1],
-                                secretKey = parts[2],
-                                issuer = parts[3],
-                                username = parts[4],
-                                password = parts[5],
-                                notes = parts[6],
-                                createdAt = parts[7].toLongOrNull() ?: System.currentTimeMillis(),
-                                lastModified = parts[8].toLongOrNull() ?: System.currentTimeMillis()
+                                id = id,
+                                accountName = accountName,
+                                secretKey = secretKey,
+                                issuer = issuer,
+                                username = username,
+                                password = password,
+                                notes = notes,
+                                createdAt = createdAt,
+                                lastModified = lastModified
                             )
                         )
                     }
@@ -66,7 +92,7 @@ class CsvStorage(private val context: Context) {
             emptyList()
         }
     }
-    
+
     // Passwords Storage
     fun savePasswords(passwords: List<PasswordEntry>) {
         try {
@@ -74,42 +100,69 @@ class CsvStorage(private val context: Context) {
             FileWriter(file).use { writer ->
                 writer.write("id,title,username,password,url,notes,category,createdAt,lastModified\n")
                 passwords.forEach { password ->
-                    writer.write("${password.id},${password.title},${password.username},${password.password},")
-                    writer.write("${password.url},${password.notes},${password.category},${password.createdAt},${password.lastModified}\n")
+                    val row = listOf(
+                        password.id,
+                        password.title,
+                        password.username,
+                        password.password,
+                        password.url,
+                        password.notes,
+                        password.category,
+                        password.createdAt.toString(),
+                        password.lastModified.toString()
+                    )
+                    writer.write(CsvUtils.joinRow(row) + "\n")
                 }
             }
         } catch (e: Exception) {
             e.printStackTrace()
         }
     }
-    
+
     fun loadPasswords(): List<PasswordEntry> {
         return try {
             val file = File(context.filesDir, passwordsFileName)
             if (!file.exists()) {
                 return emptyList()
             }
-            
+
+            val content = file.readText()
+            val rows = CsvUtils.parse(content)
+            if (rows.isEmpty()) return emptyList()
+
+            // Skip header
+            val dataRows = if (rows[0].getOrNull(0)?.lowercase() == "id" ||
+                rows[0].getOrNull(1)?.lowercase()?.contains("title") == true) {
+                rows.drop(1)
+            } else {
+                rows
+            }
+
             val passwords = mutableListOf<PasswordEntry>()
-            BufferedReader(FileReader(file)).use { reader ->
-                // Skip header
-                reader.readLine()
-                
-                var line: String?
-                while (reader.readLine().also { line = it } != null) {
-                    val parts = line!!.split(",")
-                    if (parts.size >= 9) {
+            for (parts in dataRows) {
+                if (parts.size >= 2) {
+                    val id = parts.getOrNull(0)?.ifBlank { UUID.randomUUID().toString() } ?: UUID.randomUUID().toString()
+                    val title = parts.getOrElse(1) { "" }
+                    val username = parts.getOrElse(2) { "" }
+                    val password = parts.getOrElse(3) { "" }
+                    val url = parts.getOrElse(4) { "" }
+                    val notes = parts.getOrElse(5) { "" }
+                    val category = parts.getOrElse(6) { "" }
+                    val createdAt = parts.getOrNull(7)?.toLongOrNull() ?: System.currentTimeMillis()
+                    val lastModified = parts.getOrNull(8)?.toLongOrNull() ?: System.currentTimeMillis()
+
+                    if (title.isNotBlank() || username.isNotBlank() || password.isNotBlank()) {
                         passwords.add(
                             PasswordEntry(
-                                id = parts[0],
-                                title = parts[1],
-                                username = parts[2],
-                                password = parts[3],
-                                url = parts[4],
-                                notes = parts[5],
-                                category = parts[6],
-                                createdAt = parts[7].toLongOrNull() ?: System.currentTimeMillis(),
-                                lastModified = parts[8].toLongOrNull() ?: System.currentTimeMillis()
+                                id = id,
+                                title = title,
+                                username = username,
+                                password = password,
+                                url = url,
+                                notes = notes,
+                                category = category,
+                                createdAt = createdAt,
+                                lastModified = lastModified
                             )
                         )
                     }
@@ -121,13 +174,8 @@ class CsvStorage(private val context: Context) {
             emptyList()
         }
     }
-    
-    // Legacy support for old format
-    fun saveAccounts(accounts: List<TotpAccount>) {
-        saveTotpAccounts(accounts)
-    }
-    
-    fun loadAccounts(): List<TotpAccount> {
-        return loadTotpAccounts()
-    }
-} 
+
+    // Legacy support
+    fun saveAccounts(accounts: List<TotpAccount>) = saveTotpAccounts(accounts)
+    fun loadAccounts(): List<TotpAccount> = loadTotpAccounts()
+}

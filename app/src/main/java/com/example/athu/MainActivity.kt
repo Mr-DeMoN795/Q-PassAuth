@@ -7,30 +7,55 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.biometric.BiometricManager
+import android.view.WindowManager
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.zIndex
 import androidx.biometric.BiometricPrompt
+import android.util.Log
+import com.google.android.gms.auth.api.signin.GoogleSignIn
+import com.google.android.gms.auth.api.signin.GoogleSignInOptions
+import com.google.android.gms.common.api.ApiException
+import com.google.android.gms.common.api.Scope
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.*
+import com.example.athu.util.TotpGenerator
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
@@ -71,6 +96,88 @@ class MainActivity : FragmentActivity() {
         }
     }
 
+    private val driveConsentLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == RESULT_OK) {
+            when (authViewModel.pendingDriveAction) {
+                AuthViewModel.PendingDriveAction.RESTORE -> {
+                    Toast.makeText(this, "Google Drive authorized. Restoring your vault...", Toast.LENGTH_SHORT).show()
+                    authViewModel.restoreFromDriveNow { _, message, _, _ ->
+                        runOnUiThread {
+                            Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+                        }
+                    }
+                }
+                AuthViewModel.PendingDriveAction.BACKUP -> {
+                    Toast.makeText(this, "Google Drive authorized. Backing up vault...", Toast.LENGTH_SHORT).show()
+                    authViewModel.backupToDriveNow { _, message ->
+                        runOnUiThread {
+                            Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+                        }
+                    }
+                }
+                AuthViewModel.PendingDriveAction.NONE -> {
+                    Toast.makeText(this, "Google Drive authorization granted!", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+
+    private val driveScope = Scope("https://www.googleapis.com/auth/drive.appdata")
+
+    private val googleSignInLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == RESULT_OK) {
+            val task = GoogleSignIn.getSignedInAccountFromIntent(result.data)
+            try {
+                val account = task.getResult(ApiException::class.java)
+                if (account != null && account.email != null) {
+                    val accountId = account.id ?: account.email.orEmpty()
+                    authViewModel.onGoogleAccountConnected(
+                        account.email!!,
+                        accountId,
+                        account.displayName,
+                        account.photoUrl?.toString()
+                    )
+                    Toast.makeText(this, "Connected Google Account: ${account.email}", Toast.LENGTH_SHORT).show()
+                }
+            } catch (e: ApiException) {
+                if (e.statusCode == 12501) {
+                    Log.d("MainActivity", "User dismissed Google Sign-In")
+                } else if (e.statusCode == 10) {
+                    Log.w("MainActivity", "Google Sign-In code 10: OAuth client config check needed.")
+                    Toast.makeText(this, "Sign-in error 10: Please ensure SHA-1 matches in Cloud Console, or enter email below.", Toast.LENGTH_LONG).show()
+                } else {
+                    Log.w("MainActivity", "Google Sign-In returned code: ${e.statusCode}")
+                    Toast.makeText(this, "Sign-In code ${e.statusCode}. You can also enter your email below.", Toast.LENGTH_LONG).show()
+                }
+            } catch (e: Exception) {
+                Log.w("MainActivity", "Google Sign-In exception: ${e.message}")
+                Toast.makeText(this, "Google Sign-In: ${e.message}", Toast.LENGTH_LONG).show()
+            }
+        } else if (result.resultCode == RESULT_CANCELED) {
+            Log.d("MainActivity", "Google Sign-In was cancelled by user")
+        }
+    }
+
+    private fun launchGoogleSignIn() {
+        try {
+            val gso = GoogleSignInOptions.Builder(GoogleSignInOptions.DEFAULT_SIGN_IN)
+                .requestEmail()
+                .requestScopes(driveScope)
+                .build()
+            val client = GoogleSignIn.getClient(this, gso)
+            client.signOut().addOnCompleteListener {
+                googleSignInLauncher.launch(client.signInIntent)
+            }
+        } catch (e: Exception) {
+            Log.w("MainActivity", "Failed to launch Google Sign-In intent: ${e.message}")
+            Toast.makeText(this, "Google Sign-In unavailable: ${e.message}", Toast.LENGTH_LONG).show()
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -80,6 +187,14 @@ class MainActivity : FragmentActivity() {
             AthuTheme {
                 val isAppLocked by authViewModel.isAppLocked.collectAsState()
                 val isFingerprintEnabled by authViewModel.isFingerprintEnabled.collectAsState()
+                val recoverableIntent by authViewModel.recoverableAuthIntent.collectAsState()
+
+                LaunchedEffect(recoverableIntent) {
+                    recoverableIntent?.let { intent ->
+                        authViewModel.clearRecoverableAuthIntent()
+                        driveConsentLauncher.launch(intent)
+                    }
+                }
 
                 Box(
                     modifier = Modifier
@@ -90,21 +205,31 @@ class MainActivity : FragmentActivity() {
                         viewModel = authViewModel,
                         onExportJson = { launchExport("json") },
                         onExportCsv = { launchExport("csv") },
-                        onImport = { launchImport() }
+                        onExportBitwardenCsv = { launchExport("bitwarden") },
+                        onImport = { launchImport() },
+                        onConnectGoogleDrive = { launchGoogleSignIn() }
                     )
 
-                    // Lock Screen Overlay with M3 animated visibility
+                    // In-layout Lock Screen Overlay with M3 animated visibility
+                    // Sits on top of everything at zIndex 9999f while keeping underlying state preserved
                     AnimatedVisibility(
                         visible = isAppLocked,
                         enter = fadeIn(),
                         exit = fadeOut()
                     ) {
-                        LockScreenView(
-                            isFingerprintEnabled = isFingerprintEnabled,
-                            onVerifyPin = { enteredPin -> authViewModel.verifyPin(enteredPin) },
-                            onUnlock = { authViewModel.unlockApp() },
-                            onRequestBiometric = { showBiometricPrompt() }
-                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .zIndex(9999f)
+                                .background(Color(0xFF0F1017))
+                        ) {
+                            LockScreenView(
+                                isFingerprintEnabled = isFingerprintEnabled,
+                                onVerifyPin = { enteredPin -> authViewModel.verifyPin(enteredPin) },
+                                onUnlock = { authViewModel.unlockApp() },
+                                onRequestBiometric = { showBiometricPrompt() }
+                            )
+                        }
                     }
                 }
             }
@@ -137,7 +262,7 @@ class MainActivity : FragmentActivity() {
         })
 
         val promptInfo = BiometricPrompt.PromptInfo.Builder()
-            .setTitle("Unlock Q-PassAuth")
+            .setTitle("Unlock Offline Password Manager")
             .setSubtitle("Confirm fingerprint to access vault")
             .setNegativeButtonText("Use PIN")
             .build()
@@ -145,7 +270,10 @@ class MainActivity : FragmentActivity() {
         prompt.authenticate(promptInfo)
     }
 
+    private var lastExportFormat: String = "json"
+
     private fun launchExport(format: String) {
+        lastExportFormat = format
         val intent = authViewModel.createExportIntent(format)
         exportLauncher.launch(intent)
     }
@@ -161,10 +289,10 @@ class MainActivity : FragmentActivity() {
 
     private fun handleExport(uri: Uri) {
         try {
-            val data = if (uri.toString().contains(".csv")) {
-                authViewModel.exportToCsv()
-            } else {
-                authViewModel.exportToJson()
+            val data = when (lastExportFormat) {
+                "bitwarden" -> authViewModel.exportToBitwardenCsv()
+                "csv" -> authViewModel.exportToCsv()
+                else -> authViewModel.exportToJson()
             }
 
             contentResolver.openOutputStream(uri)?.use { output ->
@@ -184,13 +312,10 @@ class MainActivity : FragmentActivity() {
                 return
             }
 
-            val success = when {
-                content.trim().startsWith("{") || content.trim().startsWith("[") -> authViewModel.importFromJson(content)
-                else -> authViewModel.importFromCsv(content)
-            }
+            val success = authViewModel.importFromContent(content)
 
             if (success) {
-                Toast.makeText(this, "Data imported successfully", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "Data restored successfully", Toast.LENGTH_SHORT).show()
             } else {
                 Toast.makeText(this, "Could not import data from file", Toast.LENGTH_SHORT).show()
             }
@@ -206,7 +331,9 @@ fun AuthenticatorApp(
     viewModel: AuthViewModel,
     onExportJson: () -> Unit = {},
     onExportCsv: () -> Unit = {},
-    onImport: () -> Unit = {}
+    onExportBitwardenCsv: () -> Unit = {},
+    onImport: () -> Unit = {},
+    onConnectGoogleDrive: () -> Unit = {}
 ) {
     val totpAccounts by viewModel.totpAccounts.collectAsState()
     val passwords by viewModel.passwords.collectAsState()
@@ -261,324 +388,526 @@ fun AuthenticatorApp(
         }
     }
 
-    Scaffold(
-        modifier = Modifier
-            .fillMaxSize()
-            .statusBarsPadding()
-            .navigationBarsPadding(),
-        containerColor = MaterialTheme.colorScheme.background,
-        snackbarHost = {
-            SnackbarHost(
-                hostState = snackbarHostState,
-                modifier = Modifier.padding(16.dp)
-            ) { data ->
-                Snackbar(
-                    snackbarData = data,
-                    shape = MaterialTheme.shapes.medium,
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                    contentColor = MaterialTheme.colorScheme.onSurface,
-                    actionColor = M3CodeBlue
-                )
+    fun shareText(content: String, chooserTitle: String = "Share via") {
+        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        try {
+            val sendIntent = Intent().apply {
+                action = Intent.ACTION_SEND
+                putExtra(Intent.EXTRA_TEXT, content)
+                type = "text/plain"
             }
-        },
-        topBar = {
+            val shareIntent = Intent.createChooser(sendIntent, chooserTitle)
+            context.startActivity(shareIntent)
+        } catch (e: Exception) {
+            Toast.makeText(context, "Unable to share", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    var isSettingsOpen by remember { mutableStateOf(false) }
+    var showPasswordCreationSheet by remember { mutableStateOf(false) }
+
+    var selectedPasswordIds by remember { mutableStateOf(emptySet<String>()) }
+    var selectedTotpIds by remember { mutableStateOf(emptySet<String>()) }
+
+    BackHandler(enabled = selectedPasswordIds.isNotEmpty() || selectedTotpIds.isNotEmpty()) {
+        if (pagerState.currentPage == 0) {
+            selectedPasswordIds = emptySet()
+        } else {
+            selectedTotpIds = emptySet()
+        }
+    }
+
+    val autofillManager = remember {
+        context.getSystemService(android.view.autofill.AutofillManager::class.java)
+    }
+    var isAutofillEnabled by remember {
+        mutableStateOf(autofillManager?.hasEnabledAutofillServices() == true)
+    }
+
+    // Active lifecycle observer: re-evaluate immediately whenever app resumes from Android settings
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                isAutofillEnabled = autofillManager?.hasEnabledAutofillServices() == true
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
+    if (isSettingsOpen) {
+        SettingsScreen(
+            viewModel = viewModel,
+            onBack = {
+                isSettingsOpen = false
+                isAutofillEnabled = autofillManager?.hasEnabledAutofillServices() == true
+            },
+            onExportJson = onExportJson,
+            onExportCsv = onExportCsv,
+            onExportBitwardenCsv = onExportBitwardenCsv,
+            onImport = onImport,
+            onConnectGoogleDrive = onConnectGoogleDrive,
+            isAutofillEnabled = isAutofillEnabled
+        )
+    } else {
+        // Ambient Cherry Red Glow Background Brush
+        val ambientCherryBrush = Brush.verticalGradient(
+            0.0f to CherryGradientTop,
+            0.24f to CherryGradientMid,
+            0.42f to CherryGradientDark,
+            0.65f to Color(0xFF14151E),
+            1.0f to Color(0xFF0F1017)
+        )
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(ambientCherryBrush)
+                .statusBarsPadding()
+                .navigationBarsPadding()
+        ) {
             Column(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .background(MaterialTheme.colorScheme.background)
+                    .fillMaxSize()
                     .widthIn(max = 640.dp)
+                    .align(Alignment.TopCenter)
             ) {
-                // Top App Bar matching Screenshot & M3 Guidelines
+                // 1. Clean App Title (Corner icons removed, emojis/badges removed, clean prominent app name)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                        .padding(start = 22.dp, end = 22.dp, top = 22.dp, bottom = 4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "Q-PassAuth",
-                        style = MaterialTheme.typography.titleLarge,
+                        text = "Offline Password Manager",
+                        fontSize = 24.sp,
                         fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onBackground
+                        color = Color.White,
+                        letterSpacing = (-0.4).sp
                     )
+                }
 
+                Spacer(modifier = Modifier.height(18.dp))
+
+                // 2. Search Bar: Clean capsule with Magnifier on left & clear button (Filter icon removed)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp)
+                        .height(52.dp)
+                        .background(Color(0x28FFFFFF), RoundedCornerShape(26.dp))
+                        .border(1.dp, Color(0x35FFFFFF), RoundedCornerShape(26.dp)),
+                    contentAlignment = Alignment.CenterStart
+                ) {
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 16.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        IconButton(
-                            onClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                if (pagerState.currentPage == 0) {
-                                    viewModel.showAddTotpDialog()
-                                } else {
-                                    viewModel.showAddPasswordDialog()
-                                }
-                            },
-                            modifier = Modifier.minimumInteractiveComponentSize()
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Add,
-                                contentDescription = "Add Entry",
-                                tint = MaterialTheme.colorScheme.onBackground,
-                                modifier = Modifier.size(24.dp)
-                            )
-                        }
-
-                        IconButton(
-                            onClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                viewModel.showPasswordGenerator()
-                            },
-                            modifier = Modifier.minimumInteractiveComponentSize()
-                        ) {
-                            Icon(
-                                imageVector = AppIcons.Key,
-                                contentDescription = "Password Generator",
-                                tint = MaterialTheme.colorScheme.onBackground,
-                                modifier = Modifier.size(22.dp)
-                            )
-                        }
-
-                        IconButton(
-                            onClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                viewModel.showSettingsDialog()
-                            },
-                            modifier = Modifier.minimumInteractiveComponentSize()
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Settings,
-                                contentDescription = "Settings",
-                                tint = MaterialTheme.colorScheme.onBackground,
-                                modifier = Modifier.size(22.dp)
-                            )
-                        }
-                    }
-                }
-
-                // Official M3 PrimaryTabRow with Animated Indicator Line
-                PrimaryTabRow(
-                    selectedTabIndex = pagerState.currentPage,
-                    containerColor = MaterialTheme.colorScheme.background,
-                    contentColor = MaterialTheme.colorScheme.onBackground,
-                    indicator = {
-                        TabRowDefaults.PrimaryIndicator(
-                            modifier = Modifier.tabIndicatorOffset(pagerState.currentPage),
-                            color = M3CodeBlue,
-                            width = 64.dp,
-                            height = 3.dp,
-                            shape = RoundedCornerShape(topStart = 3.dp, topEnd = 3.dp)
-                        )
-                    },
-                    divider = {
-                        HorizontalDivider(
-                            color = MaterialTheme.colorScheme.outlineVariant,
-                            thickness = 1.dp
-                        )
-                    }
-                ) {
-                    // TOTP Tab (with LockClock icon)
-                    Tab(
-                        selected = pagerState.currentPage == 0,
-                        onClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            scope.launch {
-                                pagerState.animateScrollToPage(0)
-                            }
-                        },
-                        text = {
-                            Text(
-                                text = "TOTP",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = if (pagerState.currentPage == 0) FontWeight.Bold else FontWeight.Medium
-                            )
-                        },
-                        icon = {
-                            Icon(
-                                imageVector = AppIcons.LockClock,
-                                contentDescription = "Time-based One Time Password",
-                                modifier = Modifier.size(20.dp)
-                            )
-                        },
-                        selectedContentColor = M3CodeBlue,
-                        unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-
-                    // Passwords Tab (with Password icon and "Passwords" text)
-                    Tab(
-                        selected = pagerState.currentPage == 1,
-                        onClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            scope.launch {
-                                pagerState.animateScrollToPage(1)
-                            }
-                        },
-                        text = {
-                            Text(
-                                text = "Passwords",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = if (pagerState.currentPage == 1) FontWeight.Bold else FontWeight.Medium
-                            )
-                        },
-                        icon = {
-                            Icon(
-                                imageVector = AppIcons.Password,
-                                contentDescription = "Passwords Vault",
-                                modifier = Modifier.size(20.dp)
-                            )
-                        },
-                        selectedContentColor = M3CodeBlue,
-                        unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-
-                // M3 Search Bar
-                OutlinedTextField(
-                    value = searchQuery,
-                    onValueChange = { viewModel.setSearchQuery(it) },
-                    placeholder = {
-                        Text(
-                            text = if (pagerState.currentPage == 0) "Search TOTP accounts..." else "Search passwords...",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    },
-                    leadingIcon = {
                         Icon(
                             imageVector = Icons.Default.Search,
                             contentDescription = "Search",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            tint = Color(0xDDFFFFFF),
+                            modifier = Modifier.size(20.dp)
                         )
-                    },
-                    trailingIcon = {
+
+                        Spacer(modifier = Modifier.width(10.dp))
+
+                        OutlinedTextField(
+                            value = searchQuery,
+                            onValueChange = { viewModel.setSearchQuery(it) },
+                            placeholder = {
+                                Text(
+                                    text = if (pagerState.currentPage == 0) "Search passwords..." else "Search 2FA accounts...",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontSize = 15.sp,
+                                    color = Color(0x99FFFFFF)
+                                )
+                            },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedTextColor = Color.White,
+                                unfocusedTextColor = Color.White,
+                                focusedContainerColor = Color.Transparent,
+                                unfocusedContainerColor = Color.Transparent,
+                                focusedBorderColor = Color.Transparent,
+                                unfocusedBorderColor = Color.Transparent,
+                                cursorColor = Color.White
+                            )
+                        )
+
                         if (searchQuery.isNotEmpty()) {
                             IconButton(
                                 onClick = {
                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     viewModel.setSearchQuery("")
                                 },
-                                modifier = Modifier.minimumInteractiveComponentSize()
+                                modifier = Modifier.size(36.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.Close,
                                     contentDescription = "Clear search",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                    tint = Color(0xCCFFFFFF),
+                                    modifier = Modifier.size(18.dp)
                                 )
                             }
                         }
-                    },
-                    singleLine = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
-                    shape = MaterialTheme.shapes.large,
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedTextColor = MaterialTheme.colorScheme.onSurface,
-                        unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
-                        focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                        focusedBorderColor = MaterialTheme.colorScheme.secondary,
-                        unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
-                        cursorColor = MaterialTheme.colorScheme.secondary
-                    )
-                )
-            }
-        }
-    ) { paddingValues ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(paddingValues),
-            contentAlignment = Alignment.TopCenter
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .widthIn(max = 640.dp)
-            ) {
-                // HorizontalPager enables sliding/swiping between TOTP and Passwords
+                    }
+                }
+
+                // 3. AutoFill Promotional Banner: Automatically hidden and smoothly animated away when active
+                AnimatedVisibility(
+                    visible = !isAutofillEnabled,
+                    enter = fadeIn(tween(300)),
+                    exit = fadeOut(tween(350)) + shrinkVertically(tween(350))
+                ) {
+                    Column {
+                        Spacer(modifier = Modifier.height(14.dp))
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 20.dp)
+                                .clip(RoundedCornerShape(26.dp))
+                                .background(
+                                    brush = Brush.horizontalGradient(
+                                        colors = listOf(AutoFillBannerStart, AutoFillBannerEnd)
+                                    )
+                                )
+                                .border(1.dp, Color(0x40FFFFFF), RoundedCornerShape(26.dp))
+                                .clickable {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    try {
+                                        val intent = Intent(android.provider.Settings.ACTION_REQUEST_SET_AUTOFILL_SERVICE).apply {
+                                            data = Uri.parse("package:${context.packageName}")
+                                        }
+                                        context.startActivity(intent)
+                                    } catch (e: Exception) {
+                                        try {
+                                            context.startActivity(Intent(android.provider.Settings.ACTION_SETTINGS))
+                                        } catch (_: Exception) {}
+                                    }
+                                    Toast.makeText(context, "Select 'Offline Password Manager' as AutoFill service", Toast.LENGTH_LONG).show()
+                                }
+                                .padding(horizontal = 16.dp, vertical = 13.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .background(Color(0x35FFFFFF), CircleShape)
+                                        .border(1.dp, Color(0x44FFFFFF), CircleShape),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = AppIcons.MagicWand,
+                                        contentDescription = null,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(19.dp)
+                                    )
+                                }
+
+                                Spacer(modifier = Modifier.width(14.dp))
+
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Enjoy the magic of AutoFill",
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color.White
+                                    )
+                                    Spacer(modifier = Modifier.height(1.dp))
+                                    Text(
+                                        text = "Stay Safe, Stay Secure",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Normal,
+                                        color = Color.White.copy(alpha = 0.88f)
+                                    )
+                                }
+
+                                Icon(
+                                    imageVector = AppIcons.ChevronRight,
+                                    contentDescription = "Enable Autofill",
+                                    tint = Color.White.copy(alpha = 0.9f),
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(16.dp))
+
+                // Filtered lists computed for selection awareness and counts
+                val filteredPasswords = remember(passwords, searchQuery) {
+                    if (searchQuery.isBlank()) passwords
+                    else passwords.filter {
+                        it.title.contains(searchQuery, ignoreCase = true) ||
+                        it.username.contains(searchQuery, ignoreCase = true) ||
+                        it.url.contains(searchQuery, ignoreCase = true) ||
+                        it.notes.contains(searchQuery, ignoreCase = true) ||
+                        it.category.contains(searchQuery, ignoreCase = true)
+                    }
+                }
+
+                val filteredAccounts = remember(totpAccounts, searchQuery) {
+                    if (searchQuery.isBlank()) totpAccounts
+                    else totpAccounts.filter {
+                        it.accountName.contains(searchQuery, ignoreCase = true) ||
+                        it.issuer.contains(searchQuery, ignoreCase = true)
+                    }
+                }
+
+                val isSelectionMode = if (pagerState.currentPage == 0) {
+                    selectedPasswordIds.isNotEmpty()
+                } else {
+                    selectedTotpIds.isNotEmpty()
+                }
+
+                // 4. Section Header: When in selection mode, shows selection toolbar; otherwise "Today" & "See All"
+                if (isSelectionMode) {
+                    val selectedCount = if (pagerState.currentPage == 0) selectedPasswordIds.size else selectedTotpIds.size
+                    val totalCount = if (pagerState.currentPage == 0) filteredPasswords.size else filteredAccounts.size
+                    val isAllSelected = totalCount > 0 && selectedCount >= totalCount
+
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 2.dp),
+                        shape = RoundedCornerShape(20.dp),
+                        color = Color(0xFF222432),
+                        border = BorderStroke(1.dp, Color(0x35FFFFFF))
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                IconButton(
+                                    onClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        if (pagerState.currentPage == 0) selectedPasswordIds = emptySet()
+                                        else selectedTotpIds = emptySet()
+                                    },
+                                    modifier = Modifier.size(36.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Close,
+                                        contentDescription = "Cancel selection",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "$selectedCount selected",
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color.White
+                                )
+                            }
+
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                TextButton(
+                                    onClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        if (pagerState.currentPage == 0) {
+                                            selectedPasswordIds = if (isAllSelected) emptySet() else filteredPasswords.map { it.id }.toSet()
+                                        } else {
+                                            selectedTotpIds = if (isAllSelected) emptySet() else filteredAccounts.map { it.id }.toSet()
+                                        }
+                                    }
+                                ) {
+                                    Text(
+                                        text = if (isAllSelected) "Deselect All" else "Select All",
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = Color.White
+                                    )
+                                }
+
+                                Spacer(modifier = Modifier.width(6.dp))
+
+                                // Multi-Share Button (Only for Passwords tab as requested)
+                                if (pagerState.currentPage == 0) {
+                                    IconButton(
+                                        onClick = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            val toShare = passwords.filter { it.id in selectedPasswordIds }
+                                            if (toShare.isNotEmpty()) {
+                                                val formattedText = buildString {
+                                                    appendLine("🔐 Shared Credentials (${toShare.size})")
+                                                    appendLine("━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
+                                                    toShare.forEachIndexed { index, entry ->
+                                                        if (index > 0) appendLine("────────────────────────────")
+                                                        appendLine("Service: ${entry.title}")
+                                                        if (entry.username.isNotBlank()) appendLine("Username: ${entry.username}")
+                                                        appendLine("Password: ${entry.password}")
+                                                        if (entry.url.isNotBlank()) appendLine("URL: ${entry.url}")
+                                                        if (entry.notes.isNotBlank()) appendLine("Notes: ${entry.notes}")
+                                                    }
+                                                }
+                                                shareText(formattedText, "Share ${toShare.size} Passwords")
+                                            }
+                                        },
+                                        modifier = Modifier
+                                            .size(36.dp)
+                                            .clip(CircleShape)
+                                            .background(Color(0xFF283248))
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Share,
+                                            contentDescription = "Share selected passwords",
+                                            tint = Color(0xFF7CB6FF),
+                                            modifier = Modifier.size(19.dp)
+                                        )
+                                    }
+
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                }
+
+                                // Bulk Delete Button (Trash icon)
+                                IconButton(
+                                    onClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        if (pagerState.currentPage == 0) {
+                                            val toDelete = passwords.filter { it.id in selectedPasswordIds }
+                                            val count = toDelete.size
+                                            viewModel.deleteMultiplePasswords(selectedPasswordIds)
+                                            selectedPasswordIds = emptySet()
+                                            scope.launch {
+                                                val result = snackbarHostState.showSnackbar(
+                                                    message = if (count == 1) "Deleted ${toDelete.first().title}" else "Deleted $count passwords",
+                                                    actionLabel = "Undo",
+                                                    duration = SnackbarDuration.Short
+                                                )
+                                                if (result == SnackbarResult.ActionPerformed) {
+                                                    viewModel.restoreMultiplePasswords(toDelete)
+                                                }
+                                            }
+                                        } else {
+                                            val toDelete = totpAccounts.filter { it.id in selectedTotpIds }
+                                            val count = toDelete.size
+                                            viewModel.deleteMultipleTotpAccounts(selectedTotpIds)
+                                            selectedTotpIds = emptySet()
+                                            scope.launch {
+                                                val result = snackbarHostState.showSnackbar(
+                                                    message = if (count == 1) "Deleted ${toDelete.first().accountName}" else "Deleted $count accounts",
+                                                    actionLabel = "Undo",
+                                                    duration = SnackbarDuration.Short
+                                                )
+                                                if (result == SnackbarResult.ActionPerformed) {
+                                                    viewModel.restoreMultipleTotpAccounts(toDelete)
+                                                }
+                                            }
+                                        }
+                                    },
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .clip(CircleShape)
+                                        .background(CherryRedPrimary)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Delete,
+                                        contentDescription = "Delete selected items",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(19.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 22.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (pagerState.currentPage == 0) "Passwords" else "2FA Codes",
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color.White
+                        )
+
+                        Text(
+                            text = if (pagerState.currentPage == 0) "2FA Codes" else "Passwords",
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = Color.White,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    val targetPage = if (pagerState.currentPage == 0) 1 else 0
+                                    scope.launch { pagerState.animateScrollToPage(targetPage) }
+                                }
+                                .padding(horizontal = 6.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(6.dp))
+
+                // 5. Items List (Horizontal Pager between Passwords & TOTP with bottom dock padding)
                 HorizontalPager(
                     state = pagerState,
-                    modifier = Modifier.fillMaxSize()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
                 ) { page ->
                     when (page) {
                         0 -> {
-                            val filteredAccounts = remember(totpAccounts, searchQuery) {
-                                if (searchQuery.isBlank()) totpAccounts
-                                else totpAccounts.filter {
-                                    it.accountName.contains(searchQuery, ignoreCase = true) ||
-                                    it.issuer.contains(searchQuery, ignoreCase = true)
-                                }
-                            }
-
-                            if (filteredAccounts.isEmpty()) {
-                                EmptyVaultState(
-                                    message = if (searchQuery.isEmpty()) "No TOTP accounts yet" else "No matching accounts found",
-                                    subMessage = if (searchQuery.isEmpty()) "Tap + in the top bar to add your first 2FA code" else "Try searching with a different term"
-                                )
-                            } else {
-                                LazyColumn(
-                                    modifier = Modifier.fillMaxSize(),
-                                    contentPadding = PaddingValues(top = 4.dp, bottom = 24.dp)
-                                ) {
-                                    items(filteredAccounts, key = { it.id }) { account ->
-                                        AccountCard(
-                                            account = account,
-                                            timeRemaining = timeRemaining,
-                                            onEdit = { viewModel.showEditTotp(account) },
-                                            onDelete = {
-                                                viewModel.deleteTotpAccount(account)
-                                                scope.launch {
-                                                    val result = snackbarHostState.showSnackbar(
-                                                        message = "Deleted ${account.accountName}",
-                                                        actionLabel = "Undo",
-                                                        duration = SnackbarDuration.Short
-                                                    )
-                                                    if (result == SnackbarResult.ActionPerformed) {
-                                                        viewModel.addTotpAccount(
-                                                            account.accountName,
-                                                            account.secretKey,
-                                                            account.issuer,
-                                                            account.username,
-                                                            account.password,
-                                                            account.notes
-                                                        )
-                                                    }
-                                                }
-                                            },
-                                            onCopyCode = { code -> copyToClipboard(code, "TOTP Code") }
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                        1 -> {
-                            val filteredPasswords = remember(passwords, searchQuery) {
-                                if (searchQuery.isBlank()) passwords
-                                else passwords.filter {
-                                    it.title.contains(searchQuery, ignoreCase = true) ||
-                                    it.username.contains(searchQuery, ignoreCase = true) ||
-                                    it.url.contains(searchQuery, ignoreCase = true) ||
-                                    it.notes.contains(searchQuery, ignoreCase = true) ||
-                                    it.category.contains(searchQuery, ignoreCase = true)
-                                }
-                            }
-
                             if (filteredPasswords.isEmpty()) {
                                 EmptyVaultState(
                                     message = if (searchQuery.isEmpty()) "No passwords yet" else "No matching passwords found",
-                                    subMessage = if (searchQuery.isEmpty()) "Tap + in the top bar to save a new credential" else "Try searching with a different term"
+                                    subMessage = if (searchQuery.isEmpty()) "Tap the + button to save your first password" else "Try searching with a different term"
                                 )
                             } else {
                                 LazyColumn(
                                     modifier = Modifier.fillMaxSize(),
-                                    contentPadding = PaddingValues(top = 4.dp, bottom = 24.dp)
+                                    contentPadding = PaddingValues(top = 4.dp, bottom = 96.dp)
                                 ) {
                                     items(filteredPasswords, key = { it.id }) { password ->
                                         PasswordCard(
                                             password = password,
+                                            isSelected = password.id in selectedPasswordIds,
+                                            isSelectionMode = selectedPasswordIds.isNotEmpty(),
+                                            onToggleSelect = {
+                                                selectedPasswordIds = if (password.id in selectedPasswordIds) {
+                                                    selectedPasswordIds - password.id
+                                                } else {
+                                                    selectedPasswordIds + password.id
+                                                }
+                                            },
+                                            onLongClick = {
+                                                selectedPasswordIds = selectedPasswordIds + password.id
+                                            },
+                                            onShare = {
+                                                val formattedText = buildString {
+                                                    appendLine("🔐 Saved Credentials")
+                                                    appendLine("━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
+                                                    appendLine("Service: ${password.title}")
+                                                    if (password.username.isNotBlank()) appendLine("Username: ${password.username}")
+                                                    appendLine("Password: ${password.password}")
+                                                    if (password.url.isNotBlank()) appendLine("URL: ${password.url}")
+                                                    if (password.notes.isNotBlank()) appendLine("Notes: ${password.notes}")
+                                                }
+                                                shareText(formattedText, "Share ${password.title}")
+                                            },
                                             onEdit = { viewModel.showEditPassword(password) },
                                             onDelete = {
                                                 viewModel.deletePassword(password)
@@ -606,10 +935,232 @@ fun AuthenticatorApp(
                                 }
                             }
                         }
+                        1 -> {
+                            if (filteredAccounts.isEmpty()) {
+                                EmptyVaultState(
+                                    message = if (searchQuery.isEmpty()) "No TOTP accounts yet" else "No matching accounts found",
+                                    subMessage = if (searchQuery.isEmpty()) "Tap the + button to add a 2FA authenticator" else "Try searching with a different term"
+                                )
+                            } else {
+                                LazyColumn(
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentPadding = PaddingValues(top = 4.dp, bottom = 96.dp)
+                                ) {
+                                    items(filteredAccounts, key = { it.id }) { account ->
+                                        AccountCard(
+                                            account = account,
+                                            timeRemaining = timeRemaining,
+                                            isSelected = account.id in selectedTotpIds,
+                                            isSelectionMode = selectedTotpIds.isNotEmpty(),
+                                            onToggleSelect = {
+                                                selectedTotpIds = if (account.id in selectedTotpIds) {
+                                                    selectedTotpIds - account.id
+                                                } else {
+                                                    selectedTotpIds + account.id
+                                                }
+                                            },
+                                            onLongClick = {
+                                                selectedTotpIds = selectedTotpIds + account.id
+                                            },
+                                            onShare = {
+                                                val code = TotpGenerator.generateCode(account.secretKey)
+                                                val formattedText = buildString {
+                                                    appendLine("🛡️ 2FA Verification Code")
+                                                    appendLine("━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
+                                                    val label = if (account.issuer.isNotBlank()) "${account.accountName} (${account.issuer})" else account.accountName
+                                                    appendLine("Account: $label")
+                                                    appendLine("Code: $code")
+                                                    appendLine("(Expires in ${timeRemaining}s)")
+                                                }
+                                                shareText(formattedText, "Share ${account.accountName} Code")
+                                            },
+                                            onEdit = { viewModel.showEditTotp(account) },
+                                            onDelete = {
+                                                viewModel.deleteTotpAccount(account)
+                                                scope.launch {
+                                                    val result = snackbarHostState.showSnackbar(
+                                                        message = "Deleted ${account.accountName}",
+                                                        actionLabel = "Undo",
+                                                        duration = SnackbarDuration.Short
+                                                    )
+                                                    if (result == SnackbarResult.ActionPerformed) {
+                                                        viewModel.addTotpAccount(
+                                                            account.accountName,
+                                                            account.secretKey,
+                                                            account.issuer,
+                                                            account.username,
+                                                            account.password,
+                                                            account.notes
+                                                        )
+                                                    }
+                                                }
+                                            },
+                                            onCopyCode = { code -> copyToClipboard(code, "TOTP Code") }
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
+
+            // 6. Floating Glassmorphic Bottom Dock (Cherry Red glowing pill & settings transition)
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 18.dp)
+                    .shadow(elevation = 16.dp, shape = RoundedCornerShape(32.dp))
+                    .background(FloatingDockBackground, RoundedCornerShape(32.dp))
+                    .border(1.dp, Color(0x35FFFFFF), RoundedCornerShape(32.dp))
+                    .padding(horizontal = 8.dp, vertical = 6.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    // Tab 1: Passwords (Active Cherry Red Capsule Pill)
+                    val isPasswordsSelected = pagerState.currentPage == 0
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(22.dp))
+                            .then(
+                                if (isPasswordsSelected) {
+                                    Modifier.background(
+                                        brush = Brush.horizontalGradient(
+                                            listOf(CherryRedPrimary, CherryRedDark)
+                                        )
+                                    )
+                                } else {
+                                    Modifier.background(Color.Transparent)
+                                }
+                            )
+                            .clickable {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                scope.launch { pagerState.animateScrollToPage(0) }
+                            }
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = AppIcons.Key,
+                            contentDescription = "Passwords Vault",
+                            tint = if (isPasswordsSelected) Color.White else DockIconInactive,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+
+                    // Tab 2: 2FA TOTP Authenticator Shield
+                    val isTotpSelected = pagerState.currentPage == 1
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(22.dp))
+                            .then(
+                                if (isTotpSelected) {
+                                    Modifier.background(
+                                        brush = Brush.horizontalGradient(
+                                            listOf(CherryRedPrimary, CherryRedDark)
+                                        )
+                                    )
+                                } else {
+                                    Modifier.background(Color.Transparent)
+                                }
+                            )
+                            .clickable {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                scope.launch { pagerState.animateScrollToPage(1) }
+                            }
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = AppIcons.Shield,
+                            contentDescription = "2FA Authenticator",
+                            tint = if (isTotpSelected) Color.White else DockIconInactive,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+
+                    // Tab 3: Settings (Switches to full-screen Settings page)
+                    IconButton(
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            isSettingsOpen = true
+                        },
+                        modifier = Modifier.size(38.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Settings,
+                            contentDescription = "Settings",
+                            tint = DockIconInactive,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+
+                    // Tab 4: Bright Glowing Cherry Red "+" Add Button
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(
+                                brush = Brush.linearGradient(
+                                    listOf(CherryRedVibrant, CherryRedPrimary)
+                                )
+                            )
+                            .border(1.dp, Color(0x40FFFFFF), CircleShape)
+                            .clickable {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                if (pagerState.currentPage == 0) {
+                                    showPasswordCreationSheet = true
+                                } else {
+                                    viewModel.showAddTotpDialog()
+                                }
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Add,
+                            contentDescription = "Add New Item",
+                            tint = Color.White,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                }
+            }
+
+            // Two-Way Slider Password Creation Sheet (Manual Entry <-> Password Generator)
+            if (showPasswordCreationSheet) {
+                PasswordCreationSheet(
+                    onDismiss = { showPasswordCreationSheet = false },
+                    onSavePassword = { title, username, pass, url, notes, cat ->
+                        viewModel.addPassword(title, username, pass, url, notes, cat)
+                        scope.launch {
+                            snackbarHostState.showSnackbar("Saved password for $title")
+                        }
+                    },
+                    onCopyGeneratedPassword = { pass ->
+                        copyToClipboard(pass, "Generated Password")
+                    }
+                )
+            }
+
+            // Snackbar Host: Located right above the bottom dock console
+            SnackbarHost(
+                hostState = snackbarHostState,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 84.dp, start = 16.dp, end = 16.dp)
+            ) { data ->
+                Snackbar(
+                    snackbarData = data,
+                    shape = RoundedCornerShape(16.dp),
+                    containerColor = Color(0xFF222432),
+                    contentColor = Color.White,
+                    actionColor = CherryRedLight
+                )
+            }
         }
+    }
 
         // Dialogs Management
         if (showAddTotpDialog) {
@@ -702,12 +1253,53 @@ fun AuthenticatorApp(
             )
         }
 
+        val isDriveConnected by viewModel.isDriveConnected.collectAsState()
+        val connectedDriveEmail by viewModel.connectedDriveEmail.collectAsState()
+        val lastDriveBackupTime by viewModel.lastDriveBackupTime.collectAsState()
+        val driveBackupFrequency by viewModel.driveBackupFrequency.collectAsState()
+        val isDriveSyncing by viewModel.isDriveSyncing.collectAsState()
+        val driveSyncMessage by viewModel.driveSyncMessage.collectAsState()
+
         if (showBackupDialog) {
             BackupDialog(
                 onDismiss = { viewModel.hideBackupDialog() },
                 onExportJson = onExportJson,
                 onExportCsv = onExportCsv,
-                onImport = onImport
+                onExportBitwardenCsv = onExportBitwardenCsv,
+                onImport = onImport,
+                isDriveConnected = isDriveConnected,
+                connectedEmail = connectedDriveEmail,
+                lastBackupTimeMillis = lastDriveBackupTime,
+                backupFrequency = driveBackupFrequency,
+                isDriveSyncing = isDriveSyncing,
+                driveSyncMessage = driveSyncMessage,
+                onConnectGoogleDrive = onConnectGoogleDrive,
+                onDisconnectGoogleDrive = {
+                    viewModel.disconnectGoogleDrive()
+                    Toast.makeText(context, "Google Drive disconnected", Toast.LENGTH_SHORT).show()
+                },
+                onSetDriveBackupFrequency = { freq ->
+                    viewModel.setDriveBackupFrequency(freq)
+                    Toast.makeText(context, "Auto-backup set to ${freq.label}", Toast.LENGTH_SHORT).show()
+                },
+                onBackupToDriveNow = {
+                    viewModel.backupToDriveNow { _, message ->
+                        (context as? android.app.Activity)?.runOnUiThread {
+                            Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+                        }
+                    }
+                },
+                onRestoreFromDriveNow = {
+                    viewModel.restoreFromDriveNow { _, message, _, _ ->
+                        (context as? android.app.Activity)?.runOnUiThread {
+                            Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+                        }
+                    }
+                },
+                onConnectManualEmail = { email ->
+                    viewModel.onGoogleAccountConnected(email, email, "Google User")
+                    Toast.makeText(context, "Connected Google Account: $email", Toast.LENGTH_SHORT).show()
+                }
             )
         }
 
@@ -737,7 +1329,6 @@ fun AuthenticatorApp(
             )
         }
     }
-}
 
 @Composable
 private fun EmptyVaultState(

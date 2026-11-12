@@ -22,6 +22,7 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.activity.compose.BackHandler
 import androidx.compose.ui.unit.sp
 import com.example.athu.ui.theme.*
 
@@ -36,6 +37,11 @@ fun LockScreenView(
     var enteredPin by remember { mutableStateOf("") }
     var hasError by remember { mutableStateOf(false) }
 
+    // Intercept back button so lock screen cannot be bypassed by system back
+    BackHandler(enabled = true) {
+        // Intercept back press when app is locked
+    }
+
     LaunchedEffect(Unit) {
         if (isFingerprintEnabled) {
             onRequestBiometric()
@@ -45,15 +51,7 @@ fun LockScreenView(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    listOf(
-                        MaterialTheme.colorScheme.background,
-                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f),
-                        MaterialTheme.colorScheme.background
-                    )
-                )
-            ),
+            .background(Color(0xFF0F1017)),
         contentAlignment = Alignment.Center
     ) {
         Column(
@@ -90,11 +88,12 @@ fun LockScreenView(
             Spacer(modifier = Modifier.height(18.dp))
 
             Text(
-                text = "Q-PassAuth",
-                style = MaterialTheme.typography.headlineMedium,
+                text = "Offline Password Manager",
+                style = MaterialTheme.typography.titleLarge,
+                fontSize = 20.sp,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onBackground,
-                letterSpacing = 1.sp
+                letterSpacing = 0.5.sp
             )
 
             Spacer(modifier = Modifier.height(6.dp))
@@ -107,34 +106,36 @@ fun LockScreenView(
 
             Spacer(modifier = Modifier.height(28.dp))
 
-            // PIN Dots Indicator with M3 state animation
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
-                verticalAlignment = Alignment.CenterVertically
+            // Dynamic PIN Dots Indicator based strictly on entered numbers
+            Box(
+                modifier = Modifier
+                    .height(28.dp)
+                    .fillMaxWidth(),
+                contentAlignment = Alignment.Center
             ) {
-                for (i in 0 until 4) {
-                    val isFilled = i < enteredPin.length
-                    val dotColor by animateColorAsState(
-                        targetValue = when {
-                            hasError -> MaterialTheme.colorScheme.error
-                            isFilled -> MaterialTheme.colorScheme.secondary
-                            else -> MaterialTheme.colorScheme.surfaceContainerHighest
-                        },
-                        animationSpec = tween(200),
-                        label = "dotColor"
-                    )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    for (i in 0 until enteredPin.length) {
+                        val dotColor by animateColorAsState(
+                            targetValue = if (hasError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.secondary,
+                            animationSpec = tween(150),
+                            label = "dotColor_$i"
+                        )
 
-                    Box(
-                        modifier = Modifier
-                            .size(16.dp)
-                            .clip(CircleShape)
-                            .background(dotColor)
-                            .border(
-                                width = 1.dp,
-                                color = if (isFilled) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.outlineVariant,
-                                shape = CircleShape
-                            )
-                    )
+                        Box(
+                            modifier = Modifier
+                                .size(16.dp)
+                                .clip(CircleShape)
+                                .background(dotColor)
+                                .border(
+                                    width = 1.dp,
+                                    color = if (hasError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.secondary,
+                                    shape = CircleShape
+                                )
+                        )
+                    }
                 }
             }
 
@@ -208,9 +209,9 @@ fun LockScreenView(
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
                                     imageVector = AppIcons.Fingerprint,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.secondary,
-                                    modifier = Modifier.size(32.dp)
+                                    contentDescription = "Fingerprint icon",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(34.dp)
                                 )
                             }
                         }

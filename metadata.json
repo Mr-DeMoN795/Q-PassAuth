@@ -1,6 +1,6 @@
 {
-  "name": "Q-PassAuth",
-  "description": "Cyber-themed two-factor authentication (TOTP) and password manager suite",
+  "name": "Offline Password Manager",
+  "description": "Cyber-themed offline password manager and TOTP authenticator suite",
   "requestFramePermissions": [],
   "majorCapabilities": [
     "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"

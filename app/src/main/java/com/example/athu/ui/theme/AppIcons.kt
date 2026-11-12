@@ -47,4 +47,28 @@ object AppIcons {
 
     val Security: ImageVector
         @Composable get() = ImageVector.vectorResource(R.drawable.ic_security)
+
+    val CloudSync: ImageVector
+        @Composable get() = ImageVector.vectorResource(R.drawable.ic_cloud_sync)
+
+    val CloudDone: ImageVector
+        @Composable get() = ImageVector.vectorResource(R.drawable.ic_cloud_done)
+
+    val Link: ImageVector
+        @Composable get() = ImageVector.vectorResource(R.drawable.ic_link)
+
+    val Tune: ImageVector
+        @Composable get() = ImageVector.vectorResource(R.drawable.ic_tune)
+
+    val MagicWand: ImageVector
+        @Composable get() = ImageVector.vectorResource(R.drawable.ic_magic_wand)
+
+    val Menu: ImageVector
+        @Composable get() = ImageVector.vectorResource(R.drawable.ic_menu)
+
+    val MoreVert: ImageVector
+        @Composable get() = ImageVector.vectorResource(R.drawable.ic_more_vert)
+
+    val ChevronRight: ImageVector
+        @Composable get() = ImageVector.vectorResource(R.drawable.ic_chevron_right)
 }

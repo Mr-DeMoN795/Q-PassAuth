@@ -1,23 +1,34 @@
 package com.example.athu.ui.components
 
+import android.content.Intent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
-import androidx.compose.runtime.Composable
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.window.Dialog
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import com.example.athu.ui.theme.*
 
 @Composable
@@ -34,11 +45,30 @@ fun SettingsDialog(
 ) {
     val haptic = LocalHapticFeedback.current
 
-    Dialog(onDismissRequest = onDismiss) {
+    androidx.activity.compose.BackHandler(onBack = onDismiss)
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .zIndex(100f)
+            .background(Color(0x99000000))
+            .clickable(
+                interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                indication = null,
+                onClick = onDismiss
+            ),
+        contentAlignment = Alignment.Center
+    ) {
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 4.dp),
+                .widthIn(max = 480.dp)
+                .padding(horizontal = 20.dp)
+                .clickable(
+                    interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                    indication = null,
+                    onClick = { /* Intercept clicks on card */ }
+                ),
             shape = RoundedCornerShape(28.dp),
             color = Color(0xFF22242E),
             tonalElevation = 6.dp,
@@ -51,6 +81,7 @@ fun SettingsDialog(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(24.dp)
+                    .verticalScroll(rememberScrollState())
             ) {
                 Text(
                     text = "Settings",
@@ -218,8 +249,156 @@ fun SettingsDialog(
 
                 Spacer(modifier = Modifier.height(16.dp))
 
+                // Autofill Service M3 Card with real-time reactive lifecycle synchronization
+                val context = LocalContext.current
+                val autofillManager = remember { context.getSystemService(android.view.autofill.AutofillManager::class.java) }
+                var isAutofillEnabled by remember {
+                    mutableStateOf(autofillManager?.hasEnabledAutofillServices() == true)
+                }
+
+                val lifecycleOwner = LocalLifecycleOwner.current
+                DisposableEffect(lifecycleOwner) {
+                    val observer = LifecycleEventObserver { _, event ->
+                        if (event == Lifecycle.Event.ON_RESUME) {
+                            isAutofillEnabled = autofillManager?.hasEnabledAutofillServices() == true
+                        }
+                    }
+                    lifecycleOwner.lifecycle.addObserver(observer)
+                    onDispose {
+                        lifecycleOwner.lifecycle.removeObserver(observer)
+                    }
+                }
+
+                val autofillSettingsLauncher = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.StartActivityForResult()
+                ) {
+                    isAutofillEnabled = autofillManager?.hasEnabledAutofillServices() == true
+                }
+
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = Color(0xFF16181F)
+                    ),
+                    border = CardDefaults.outlinedCardBorder().copy(
+                        brush = SolidColor(Color(0xFF2B2E3A)),
+                        width = 1.dp
+                    )
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Autofill & Save Logins",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = if (isAutofillEnabled) Color(0xFF1B3D2F) else Color(0xFF382329),
+                                border = CardDefaults.outlinedCardBorder().copy(
+                                    brush = SolidColor(if (isAutofillEnabled) Color(0xFF34D399) else Color(0xFFF87171)),
+                                    width = 1.dp
+                                )
+                            ) {
+                                Text(
+                                    text = if (isAutofillEnabled) "Active" else "Disabled",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (isAutofillEnabled) Color(0xFF34D399) else Color(0xFFF87171),
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(4.dp))
+
+                        Text(
+                            text = "Fill credentials automatically on apps and websites, and capture new logins upon submission.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+
+                        Spacer(modifier = Modifier.height(12.dp))
+
+                        OutlinedButton(
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                val intent = Intent(android.provider.Settings.ACTION_REQUEST_SET_AUTOFILL_SERVICE).apply {
+                                    data = android.net.Uri.parse("package:${context.packageName}")
+                                }
+                                try {
+                                    autofillSettingsLauncher.launch(intent)
+                                } catch (e: Exception) {
+                                    try {
+                                        autofillSettingsLauncher.launch(Intent(android.provider.Settings.ACTION_SETTINGS))
+                                    } catch (_: Exception) {}
+                                }
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(42.dp),
+                            shape = RoundedCornerShape(21.dp),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                contentColor = M3CodeBlue
+                            ),
+                            border = ButtonDefaults.outlinedButtonBorder().copy(
+                                brush = SolidColor(MaterialTheme.colorScheme.outlineVariant)
+                            )
+                        ) {
+                            Text(
+                                text = if (isAutofillEnabled) "Manage Autofill in Settings" else "Enable Autofill in Settings",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.height(10.dp))
+
+                        // Browser Tip Box
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = Color(0xFF1F222D),
+                            border = CardDefaults.outlinedCardBorder().copy(
+                                brush = SolidColor(Color(0xFF2E3345)),
+                                width = 1.dp
+                            ),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(10.dp)) {
+                                Text(
+                                    text = "Chrome & Browser Setup Tip",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = M3CodeBlue
+                                )
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Text(
+                                    text = "For Chrome/Brave/Edge: Open browser Settings > Autofill services > select 'Autofill using another service' so third-party managers can autofill web forms and private tabs.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(16.dp))
+
                 Text(
-                    text = "Note: When lock screen is enabled, you must set up a PIN to access the app.",
+                    text = "Note: When lock screen is enabled, you must set up a PIN to access the app and autofill.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

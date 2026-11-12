@@ -1,5 +1,13 @@
 package com.example.athu.ui.components
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -9,6 +17,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -16,213 +25,309 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.athu.data.PasswordEntry
 import com.example.athu.ui.theme.*
 
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.border
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.filled.Check
+
+import androidx.compose.material.icons.filled.Share
+
+/**
+ * Sleek stadium pill card matching the reference screenshot:
+ * - Rounded pill shape (26.dp)
+ * - Brand Avatar on the left (Netflix, Proton, Google, etc.)
+ * - Title and username/email in the center
+ * - Chain Link action icon on the right for instant copy (or selection checkmark in selection mode)
+ * - Tap to expand for full password reveal, edit, delete, and details
+ * - Long-press to select for batch deletion
+ */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun PasswordCard(
     password: PasswordEntry,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
     onCopyPassword: (String) -> Unit,
-    modifier: Modifier = Modifier
+    onShare: () -> Unit = {},
+    modifier: Modifier = Modifier,
+    isSelected: Boolean = false,
+    isSelectionMode: Boolean = false,
+    onToggleSelect: () -> Unit = {},
+    onLongClick: () -> Unit = {}
 ) {
     val haptic = LocalHapticFeedback.current
+    var isExpanded by remember { mutableStateOf(false) }
     var showPassword by remember { mutableStateOf(false) }
 
-    ElevatedCard(
+    // Collapse if selection mode activates
+    LaunchedEffect(isSelectionMode) {
+        if (isSelectionMode) isExpanded = false
+    }
+
+    Surface(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 6.dp)
+            .padding(horizontal = 16.dp, vertical = 5.dp)
+            .clip(RoundedCornerShape(26.dp))
+            .combinedClickable(
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    if (isSelectionMode) {
+                        onToggleSelect()
+                    } else {
+                        isExpanded = !isExpanded
+                    }
+                },
+                onLongClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    onLongClick()
+                }
+            )
             .semantics(mergeDescendants = true) {
                 contentDescription = "Password for ${password.title}, user ${password.username}"
             },
-        shape = MaterialTheme.shapes.large,
-        colors = CardDefaults.elevatedCardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainer
-        ),
-        elevation = CardDefaults.elevatedCardElevation(
-            defaultElevation = 2.dp,
-            pressedElevation = 4.dp
-        )
+        shape = RoundedCornerShape(26.dp),
+        color = if (isSelected) Color(0xFF2E151E) else FrostedPillBackground,
+        border = if (isSelected) BorderStroke(1.5.dp, CherryRedPrimary) else BorderStroke(1.dp, FrostedPillBorder)
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 18.dp, vertical = 16.dp)
+                .padding(horizontal = 16.dp, vertical = 12.dp)
         ) {
-            // Header: Title, Username, M3 Category Chip, Actions
+            // Main Stadium Pill Row (Always visible, exactly like the screenshot)
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.Top
+                verticalAlignment = Alignment.CenterVertically
             ) {
+                // 1. Left: Circular Brand Emblem Avatar
+                BrandAvatar(title = password.title)
+
+                Spacer(modifier = Modifier.width(14.dp))
+
+                // 2. Middle: Title & Subtitle (email / username)
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = password.title,
                         style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 16.sp,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
-                    if (password.username.isNotEmpty()) {
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = password.username,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-
-                    if (password.category.isNotEmpty()) {
-                        Spacer(modifier = Modifier.height(6.dp))
-                        SuggestionChip(
-                            onClick = {},
-                            label = {
-                                Text(
-                                    text = password.category,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSecondaryContainer
-                                )
-                            },
-                            icon = {
-                                Icon(
-                                    imageVector = AppIcons.Tag,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.secondary,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                            },
-                            shape = RoundedCornerShape(8.dp),
-                            colors = SuggestionChipDefaults.suggestionChipColors(
-                                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
-                            ),
-                            border = SuggestionChipDefaults.suggestionChipBorder(
-                                enabled = true,
-                                borderColor = MaterialTheme.colorScheme.outlineVariant
-                            ),
-                            modifier = Modifier.height(26.dp)
-                        )
-                    }
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = if (password.username.isNotBlank()) password.username else if (password.url.isNotBlank()) password.url else "Saved Password",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontSize = 13.sp,
+                        color = M3TextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
 
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    IconButton(
-                        onClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onEdit()
-                        },
-                        modifier = Modifier.minimumInteractiveComponentSize()
+                // 3. Right: Selection checkmark badge or Chain Link Icon
+                if (isSelectionMode) {
+                    Box(
+                        modifier = Modifier
+                            .size(32.dp)
+                            .clip(CircleShape)
+                            .background(
+                                if (isSelected) CherryRedPrimary else Color(0x22FFFFFF)
+                            )
+                            .border(
+                                1.5.dp,
+                                if (isSelected) CherryRedVibrant else Color(0x55FFFFFF),
+                                CircleShape
+                            ),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.Edit,
-                            contentDescription = "Edit ${password.title}",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(20.dp)
-                        )
+                        if (isSelected) {
+                            Icon(
+                                imageVector = Icons.Default.Check,
+                                contentDescription = "Selected",
+                                tint = Color.White,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
                     }
+                } else {
                     IconButton(
                         onClick = {
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            onDelete()
+                            onCopyPassword(password.password)
                         },
-                        modifier = Modifier.minimumInteractiveComponentSize()
+                        modifier = Modifier.size(44.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Default.Delete,
-                            contentDescription = "Delete ${password.title}",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            imageVector = AppIcons.Link,
+                            contentDescription = "Copy password for ${password.title}",
+                            tint = Color(0xFF8F95A5),
                             modifier = Modifier.size(20.dp)
                         )
                     }
                 }
             }
 
-            Spacer(modifier = Modifier.height(14.dp))
-
-            // Password Field & Actions
-            Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                border = CardDefaults.outlinedCardBorder().copy(
-                    brush = androidx.compose.ui.graphics.SolidColor(MaterialTheme.colorScheme.outlineVariant),
-                    width = 1.dp
-                ),
-                modifier = Modifier.fillMaxWidth()
+            // Expandable Details (Animated visibility when tapped)
+            AnimatedVisibility(
+                visible = isExpanded,
+                enter = fadeIn() + expandVertically(),
+                exit = fadeOut() + shrinkVertically()
             ) {
-                Row(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                        .padding(top = 12.dp)
                 ) {
-                    Text(
-                        text = if (showPassword) password.password else "••••••••••••••••",
-                        fontSize = if (showPassword) 14.sp else 18.sp,
-                        fontWeight = FontWeight.Medium,
-                        fontFamily = if (showPassword) FontFamily.Monospace else FontFamily.Default,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.weight(1f)
-                    )
+                    // Password reveal row
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = Color(0xFF13141C),
+                        border = BorderStroke(1.dp, Color(0x22FFFFFF)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = if (showPassword) password.password else "••••••••••••••••",
+                                fontSize = if (showPassword) 14.sp else 18.sp,
+                                fontWeight = FontWeight.Medium,
+                                fontFamily = if (showPassword) FontFamily.Monospace else FontFamily.Default,
+                                color = Color.White,
+                                modifier = Modifier.weight(1f)
+                            )
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        IconButton(
+                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                IconButton(
+                                    onClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        showPassword = !showPassword
+                                    },
+                                    modifier = Modifier.size(36.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = if (showPassword) AppIcons.VisibilityOff else AppIcons.Visibility,
+                                        contentDescription = if (showPassword) "Hide password" else "Show password",
+                                        tint = EmberOrangeLight,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                                IconButton(
+                                    onClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        onCopyPassword(password.password)
+                                    },
+                                    modifier = Modifier.size(36.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = AppIcons.ContentCopy,
+                                        contentDescription = "Copy password",
+                                        tint = EmberOrangeLight,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Optional URL
+                    if (password.url.isNotBlank()) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = password.url,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color(0xFF7CB6FF),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    // Optional Notes
+                    if (password.notes.isNotBlank()) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = password.notes,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = M3TextSecondary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    // Action buttons (Edit & Delete)
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        TextButton(
                             onClick = {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                showPassword = !showPassword
-                            },
-                            modifier = Modifier.minimumInteractiveComponentSize()
+                                onShare()
+                            }
                         ) {
                             Icon(
-                                imageVector = if (showPassword) AppIcons.VisibilityOff else AppIcons.Visibility,
-                                contentDescription = if (showPassword) "Hide password" else "Show password",
-                                tint = M3CodeBlue,
-                                modifier = Modifier.size(20.dp)
+                                imageVector = Icons.Default.Share,
+                                contentDescription = "Share credentials",
+                                modifier = Modifier.size(16.dp),
+                                tint = Color(0xFF7CB6FF)
                             )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Share", color = Color(0xFF7CB6FF), fontSize = 13.sp)
                         }
-                        IconButton(
+
+                        Spacer(modifier = Modifier.width(4.dp))
+
+                        TextButton(
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onEdit()
+                            }
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Edit,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                                tint = M3TextSecondary
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Edit", color = M3TextSecondary, fontSize = 13.sp)
+                        }
+
+                        Spacer(modifier = Modifier.width(8.dp))
+
+                        TextButton(
                             onClick = {
                                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                onCopyPassword(password.password)
-                            },
-                            modifier = Modifier.minimumInteractiveComponentSize()
+                                onDelete()
+                            }
                         ) {
                             Icon(
-                                imageVector = AppIcons.ContentCopy,
-                                contentDescription = "Copy password",
-                                tint = M3CodeBlue,
-                                modifier = Modifier.size(19.dp)
+                                imageVector = Icons.Default.Delete,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                                tint = MaterialTheme.colorScheme.error
                             )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Delete", color = MaterialTheme.colorScheme.error, fontSize = 13.sp)
                         }
                     }
                 }
-            }
-
-            // URL link
-            if (password.url.isNotEmpty()) {
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    text = password.url,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = Color(0xFF7CB6FF),
-                    maxLines = 2
-                )
-            }
-
-            // Notes
-            if (password.notes.isNotEmpty()) {
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = password.notes,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2
-                )
             }
         }
     }
