@@ -44,6 +44,7 @@ fun SettingsDialog(
     onDismiss: () -> Unit
 ) {
     val haptic = LocalHapticFeedback.current
+    val themeColors = LocalAppThemeColors.current
 
     androidx.activity.compose.BackHandler(onBack = onDismiss)
 
@@ -119,11 +120,12 @@ fun SettingsDialog(
                             onToggleLockScreen(it)
                         },
                         colors = SwitchDefaults.colors(
-                            checkedThumbColor = Color(0xFF102A45),
-                            checkedTrackColor = M3CodeBlue,
-                            uncheckedThumbColor = Color(0xFF7A7E8D),
-                            uncheckedTrackColor = Color(0xFF2B2D38),
-                            uncheckedBorderColor = Color.Transparent
+                            checkedThumbColor = Color.White,
+                            checkedTrackColor = themeColors.primary,
+                            checkedBorderColor = themeColors.primary,
+                            uncheckedThumbColor = Color(0xFFD6D9E6),
+                            uncheckedTrackColor = Color(0xFF2B2E3F),
+                            uncheckedBorderColor = Color(0xFF6E7491)
                         )
                     )
                 }
@@ -157,11 +159,12 @@ fun SettingsDialog(
                             onToggleFingerprint(it)
                         },
                         colors = SwitchDefaults.colors(
-                            checkedThumbColor = Color(0xFF102A45),
-                            checkedTrackColor = M3CodeBlue,
-                            uncheckedThumbColor = Color(0xFF7A7E8D),
-                            uncheckedTrackColor = Color(0xFF2B2D38),
-                            uncheckedBorderColor = Color.Transparent
+                            checkedThumbColor = Color.White,
+                            checkedTrackColor = themeColors.primary,
+                            checkedBorderColor = themeColors.primary,
+                            uncheckedThumbColor = Color(0xFFD6D9E6),
+                            uncheckedTrackColor = Color(0xFF2B2E3F),
+                            uncheckedBorderColor = Color(0xFF6E7491)
                         )
                     )
                 }

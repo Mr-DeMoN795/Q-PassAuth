@@ -184,7 +184,8 @@ class MainActivity : FragmentActivity() {
         authViewModel = AuthViewModel(application)
 
         setContent {
-            AthuTheme {
+            val primaryColor by authViewModel.themePrimaryColor.collectAsState()
+            AthuTheme(primaryColor = primaryColor) {
                 val isAppLocked by authViewModel.isAppLocked.collectAsState()
                 val isFingerprintEnabled by authViewModel.isFingerprintEnabled.collectAsState()
                 val recoverableIntent by authViewModel.recoverableAuthIntent.collectAsState()
@@ -358,6 +359,7 @@ fun AuthenticatorApp(
 
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
+    val themeColors = LocalAppThemeColors.current
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
@@ -453,11 +455,11 @@ fun AuthenticatorApp(
             isAutofillEnabled = isAutofillEnabled
         )
     } else {
-        // Ambient Cherry Red Glow Background Brush
+        // Ambient Theme Glow Background Brush
         val ambientCherryBrush = Brush.verticalGradient(
-            0.0f to CherryGradientTop,
-            0.24f to CherryGradientMid,
-            0.42f to CherryGradientDark,
+            0.0f to themeColors.gradientTop,
+            0.24f to themeColors.gradientMid,
+            0.42f to themeColors.gradientDark,
             0.65f to Color(0xFF14151E),
             1.0f to Color(0xFF0F1017)
         )
@@ -576,7 +578,7 @@ fun AuthenticatorApp(
                                 .clip(RoundedCornerShape(26.dp))
                                 .background(
                                     brush = Brush.horizontalGradient(
-                                        colors = listOf(AutoFillBannerStart, AutoFillBannerEnd)
+                                        colors = listOf(themeColors.bannerStart, themeColors.bannerEnd)
                                     )
                                 )
                                 .border(1.dp, Color(0x40FFFFFF), RoundedCornerShape(26.dp))
@@ -816,7 +818,7 @@ fun AuthenticatorApp(
                                     modifier = Modifier
                                         .size(36.dp)
                                         .clip(CircleShape)
-                                        .background(CherryRedPrimary)
+                                        .background(themeColors.primary)
                                 ) {
                                     Icon(
                                         imageVector = Icons.Default.Delete,
@@ -1028,7 +1030,7 @@ fun AuthenticatorApp(
                                 if (isPasswordsSelected) {
                                     Modifier.background(
                                         brush = Brush.horizontalGradient(
-                                            listOf(CherryRedPrimary, CherryRedDark)
+                                            listOf(themeColors.primary, themeColors.dark)
                                         )
                                     )
                                 } else {
@@ -1059,7 +1061,7 @@ fun AuthenticatorApp(
                                 if (isTotpSelected) {
                                     Modifier.background(
                                         brush = Brush.horizontalGradient(
-                                            listOf(CherryRedPrimary, CherryRedDark)
+                                            listOf(themeColors.primary, themeColors.dark)
                                         )
                                     )
                                 } else {
@@ -1097,14 +1099,14 @@ fun AuthenticatorApp(
                         )
                     }
 
-                    // Tab 4: Bright Glowing Cherry Red "+" Add Button
+                    // Tab 4: Bright Glowing Accent "+" Add Button
                     Box(
                         modifier = Modifier
                             .size(40.dp)
                             .clip(CircleShape)
                             .background(
                                 brush = Brush.linearGradient(
-                                    listOf(CherryRedVibrant, CherryRedPrimary)
+                                    listOf(themeColors.vibrant, themeColors.primary)
                                 )
                             )
                             .border(1.dp, Color(0x40FFFFFF), CircleShape)
@@ -1156,7 +1158,7 @@ fun AuthenticatorApp(
                     shape = RoundedCornerShape(16.dp),
                     containerColor = Color(0xFF222432),
                     contentColor = Color.White,
-                    actionColor = CherryRedLight
+                    actionColor = themeColors.light
                 )
             }
         }
@@ -1326,6 +1328,23 @@ fun AuthenticatorApp(
                         snackbarHostState.showSnackbar("Lock PIN updated successfully")
                     }
                 }
+            )
+        }
+
+        val showRestorePinDialog by viewModel.showRestorePinDialog.collectAsState()
+        val restorePinErrorMessage by viewModel.restorePinErrorMessage.collectAsState()
+
+        if (showRestorePinDialog) {
+            RestorePinDialog(
+                onDismiss = { viewModel.hideRestorePinDialog() },
+                onRestoreWithPin = { pin ->
+                    viewModel.restoreFromDriveWithPin(pin) { success, msg, _, _ ->
+                        (context as? android.app.Activity)?.runOnUiThread {
+                            Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                        }
+                    }
+                },
+                errorMessage = restorePinErrorMessage
             )
         }
     }

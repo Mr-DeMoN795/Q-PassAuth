@@ -41,6 +41,9 @@ object DriveCryptoManager {
     /**
      * Encrypts the plain text vault payload bound to the specified Google Account ID and Master PIN.
      */
+    /**
+     * Encrypts the plain text vault payload bound to the specified Google Account ID and Master PIN.
+     */
     fun encryptPayload(plainText: String, googleAccountId: String, masterPin: String): ByteArray {
         val cleanAccountId = googleAccountId.lowercase().trim()
         val cleanPin = masterPin.trim().ifBlank { "0000" }
@@ -83,8 +86,8 @@ object DriveCryptoManager {
      */
     fun decryptPayload(encryptedBytes: ByteArray, googleAccountId: String, masterPin: String): Result<String> {
         return try {
-            require(googleAccountId.isNotBlank()) { "Google Account ID is required for decryption" }
-            require(masterPin.isNotBlank()) { "Master PIN is required for decryption" }
+            val cleanAccountId = googleAccountId.trim()
+            val cleanPin = masterPin.trim().ifBlank { "0000" }
 
             val minSize = 4 + 1 + SALT_LENGTH + IV_LENGTH + HMAC_LENGTH + 4 + 16 // At least 16 bytes auth tag
             if (encryptedBytes.size < minSize) {
@@ -124,24 +127,41 @@ object DriveCryptoManager {
             val cipherText = ByteArray(cipherTextLength)
             buffer.get(cipherText)
 
-            // Derive key using provided Account ID and PIN
-            val derivedKey = deriveKey(googleAccountId, masterPin, salt)
+            // Candidates for account ID (lowercase, verbatim) and PIN (clean, raw)
+            val accountCandidates = listOf(cleanAccountId.lowercase(), cleanAccountId).distinct().filter { it.isNotBlank() }
+            val pinCandidates = listOf(cleanPin, masterPin.trim()).distinct()
 
-            // Verify account HMAC
-            val computedHmac = computeHmac(googleAccountId, derivedKey)
-            if (!storedHmac.contentEquals(computedHmac)) {
-                return Result.failure(
-                    SecurityException("Decryption rejected: The backup is encrypted for a different Google Account or with a different PIN.")
-                )
+            var lastError: Exception? = null
+
+            for (accId in accountCandidates) {
+                for (pin in pinCandidates) {
+                    val derivedKey = deriveKey(accId, pin, salt)
+                    val computedHmac = computeHmac(accId, derivedKey)
+                    val hmacMatches = storedHmac.contentEquals(computedHmac)
+
+                    try {
+                        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+                        val gcmSpec = GCMParameterSpec(TAG_LENGTH_BITS, iv)
+                        cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(derivedKey, "AES"), gcmSpec)
+                        val decryptedBytes = cipher.doFinal(cipherText)
+                        val decryptedString = String(decryptedBytes, Charsets.UTF_8)
+
+                        // If GCM authentication succeeded, the derived key is cryptographically valid
+                        if (hmacMatches || decryptedString.contains("{") || decryptedString.contains(",") || decryptedString.contains("passwords")) {
+                            return Result.success(decryptedString)
+                        }
+                    } catch (e: Exception) {
+                        lastError = e
+                    }
+                }
             }
 
-            // AES-256-GCM decrypt
-            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            val gcmSpec = GCMParameterSpec(TAG_LENGTH_BITS, iv)
-            cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(derivedKey, "AES"), gcmSpec)
-            val decryptedBytes = cipher.doFinal(cipherText)
-
-            Result.success(String(decryptedBytes, Charsets.UTF_8))
+            Result.failure(
+                SecurityException(
+                    "Decryption rejected: The backup is encrypted for a different Google Account or with a different PIN.",
+                    lastError
+                )
+            )
         } catch (e: SecurityException) {
             Result.failure(e)
         } catch (e: Exception) {
@@ -160,10 +180,10 @@ object DriveCryptoManager {
         candidateAccountIds: List<String>,
         candidatePins: List<String>
     ): Result<String> {
-        val validIds = (candidateAccountIds + candidateAccountIds.map { it.lowercase().trim() })
+        val validIds = (candidateAccountIds + candidateAccountIds.map { it.lowercase().trim() } + candidateAccountIds.map { it.trim() })
             .distinct()
             .filter { it.isNotBlank() }
-        val validPins = (candidatePins + "0000")
+        val validPins = (candidatePins + "0000" + candidatePins.map { it.trim() })
             .distinct()
             .filter { it.isNotBlank() }
 

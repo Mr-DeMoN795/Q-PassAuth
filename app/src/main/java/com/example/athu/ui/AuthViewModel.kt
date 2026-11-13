@@ -25,12 +25,49 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
+import com.example.athu.ui.theme.CherryRedPrimary
+import kotlinx.coroutines.withContext
+
 class AuthViewModel(application: Application) : AndroidViewModel(application) {
     private val csvStorage = CsvStorage(application)
     private val backupManager = BackupManager(application)
     private val fileManager = FileManager(application)
     private val prefs: SharedPreferences = application.getSharedPreferences("q_passauth_prefs", Context.MODE_PRIVATE)
     private val drivePrefs = DriveBackupPreferences(application)
+
+    // App Theme Color Customization (Persisted to SharedPreferences)
+    private val _themePrimaryColor = MutableStateFlow(
+        Color(prefs.getInt("theme_primary_color", CherryRedPrimary.toArgb()))
+    )
+    val themePrimaryColor: StateFlow<Color> = _themePrimaryColor.asStateFlow()
+
+    fun setThemePrimaryColor(colorArgb: Int) {
+        prefs.edit().putInt("theme_primary_color", colorArgb).apply()
+        _themePrimaryColor.value = Color(colorArgb)
+    }
+
+    fun resetThemeColor() {
+        val defaultArgb = CherryRedPrimary.toArgb()
+        prefs.edit().putInt("theme_primary_color", defaultArgb).apply()
+        _themePrimaryColor.value = CherryRedPrimary
+    }
+
+    // Restore Master PIN Prompt State
+    private val _showRestorePinDialog = MutableStateFlow(false)
+    val showRestorePinDialog: StateFlow<Boolean> = _showRestorePinDialog.asStateFlow()
+
+    private val _restorePinErrorMessage = MutableStateFlow<String?>(null)
+    val restorePinErrorMessage: StateFlow<String?> = _restorePinErrorMessage.asStateFlow()
+
+    private var pendingBackupBytesForRestore: ByteArray? = null
+
+    fun hideRestorePinDialog() {
+        _showRestorePinDialog.value = false
+        _restorePinErrorMessage.value = null
+        pendingBackupBytesForRestore = null
+    }
 
     // Google Drive Cloud Backup States
     private val _isDriveConnected = MutableStateFlow(!drivePrefs.connectedEmail.isNullOrBlank())
@@ -249,6 +286,10 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
         _lockPin.value = pin
         prefs.edit().putString("lock_pin", pin).apply()
         _showPinSetupDialog.value = false
+        // Keep Google Drive backup in sync with updated Master PIN
+        if (_isDriveConnected.value && (_totpAccounts.value.isNotEmpty() || _passwords.value.isNotEmpty())) {
+            backupToDriveNow { _, _ -> }
+        }
     }
 
     fun verifyPin(enteredPin: String): Boolean {
@@ -650,19 +691,45 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
                     return@launch
                 }
                 val encryptedBytes = downloadResult.getOrThrow()
+                pendingBackupBytesForRestore = encryptedBytes
 
-                val candidateIds = listOfNotNull(email, accountId, email.lowercase().trim()).filter { it.isNotBlank() }
-                val candidatePins = listOfNotNull(_lockPin.value, "0000").filter { it.isNotBlank() }
+                // First check if downloaded payload is plain text JSON or CSV (e.g. unencrypted upload or local export)
+                val plainTextAttempt = try { String(encryptedBytes, Charsets.UTF_8) } catch (_: Exception) { "" }
+                if (plainTextAttempt.startsWith("{") || plainTextAttempt.startsWith("[") || plainTextAttempt.contains("title,url,username")) {
+                    val plainBackup = UniversalBackupHandler.importAny(plainTextAttempt)
+                    if (plainBackup != null && (plainBackup.totpAccounts.isNotEmpty() || plainBackup.passwords.isNotEmpty())) {
+                        mergeAndSaveData(plainBackup.totpAccounts, plainBackup.passwords)
+                        val status = "Restored ${plainBackup.passwords.size} passwords & ${plainBackup.totpAccounts.size} TOTP accounts"
+                        drivePrefs.lastSyncStatusMessage = status
+                        _driveSyncMessage.value = status
+                        _isDriveSyncing.value = false
+                        pendingBackupBytesForRestore = null
+                        onResult(true, "Successfully restored ${plainBackup.passwords.size} passwords & ${plainBackup.totpAccounts.size} TOTP accounts!", plainBackup.passwords.size, plainBackup.totpAccounts.size)
+                        return@launch
+                    }
+                }
+
+                val candidateIds = listOfNotNull(
+                    email,
+                    accountId,
+                    email.lowercase().trim(),
+                    accountId.lowercase().trim(),
+                    email.substringBefore("@").lowercase().trim()
+                ).filter { it.isNotBlank() }.distinct()
+
+                val candidatePins = listOfNotNull(
+                    _lockPin.value.ifBlank { null },
+                    "0000"
+                ).distinct()
+
                 val decryptResult = DriveCryptoManager.decryptPayloadMulti(encryptedBytes, candidateIds, candidatePins)
                 if (decryptResult.isFailure) {
-                    val err = if (_lockPin.value.isBlank()) {
-                        "Decryption rejected. If your backup was created with a Master PIN, go to Settings -> Set Master PIN, set it, and tap Restore again."
-                    } else {
-                        "Decryption rejected. Please check that you are signed in to the correct Google Account and entered the correct Master PIN."
-                    }
-                    _driveSyncMessage.value = "Decryption failed"
+                    // Decryption failed with current app PIN -> open PIN prompt dialog
+                    _restorePinErrorMessage.value = null
+                    _showRestorePinDialog.value = true
+                    _driveSyncMessage.value = "PIN/Password needed to decrypt"
                     _isDriveSyncing.value = false
-                    onResult(false, err, 0, 0)
+                    onResult(false, "This backup was encrypted with a Master PIN or password. Enter your PIN to decrypt and restore.", 0, 0)
                     return@launch
                 }
 
@@ -677,11 +744,13 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
                     drivePrefs.lastSyncStatusMessage = status
                     _driveSyncMessage.value = status
                     _isDriveSyncing.value = false
+                    pendingBackupBytesForRestore = null
                     onResult(true, "Cloud backup was decrypted, but contains 0 items. Please add your passwords or 2FA codes first, then tap 'Backup Now'!", 0, 0)
                     return@launch
                 }
 
                 mergeAndSaveData(importedAccounts, importedPasswords)
+                pendingBackupBytesForRestore = null
 
                 val status = "Restored ${importedPasswords.size} passwords & ${importedAccounts.size} TOTP accounts"
                 drivePrefs.lastSyncStatusMessage = status
@@ -692,6 +761,76 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
                 _driveSyncMessage.value = "Restore error: ${e.message}"
                 _isDriveSyncing.value = false
                 onResult(false, "Restore failed: ${e.message}", 0, 0)
+            }
+        }
+    }
+
+    fun restoreFromDriveWithPin(enteredPin: String, onResult: (Boolean, String, Int, Int) -> Unit) {
+        val bytes = pendingBackupBytesForRestore
+        if (bytes == null) {
+            onResult(false, "No backup file in memory. Please tap Restore again.", 0, 0)
+            return
+        }
+
+        val email = drivePrefs.connectedEmail.orEmpty()
+        val accountId = drivePrefs.connectedAccountId.orEmpty()
+
+        viewModelScope.launch(Dispatchers.IO) {
+            _isDriveSyncing.value = true
+            _driveSyncMessage.value = "Decrypting with provided PIN..."
+
+            val candidateIds = listOfNotNull(
+                email,
+                accountId,
+                email.lowercase().trim(),
+                accountId.lowercase().trim(),
+                email.substringBefore("@").lowercase().trim()
+            ).filter { it.isNotBlank() }.distinct()
+
+            val candidatePins = listOf(
+                enteredPin.trim(),
+                enteredPin,
+                enteredPin.ifBlank { "0000" }
+            ).distinct()
+
+            val decryptResult = DriveCryptoManager.decryptPayloadMulti(bytes, candidateIds, candidatePins)
+            if (decryptResult.isFailure) {
+                withContext(Dispatchers.Main) {
+                    _restorePinErrorMessage.value = "Incorrect PIN or password for this backup. Please try again."
+                    _isDriveSyncing.value = false
+                    _driveSyncMessage.value = "Incorrect PIN"
+                    onResult(false, "Incorrect PIN or password. Please check and try again.", 0, 0)
+                }
+                return@launch
+            }
+
+            val decryptedJson = decryptResult.getOrThrow()
+            val backupData = UniversalBackupHandler.importAny(decryptedJson)
+            val importedAccounts = backupData?.totpAccounts ?: emptyList()
+            val importedPasswords = backupData?.passwords ?: emptyList()
+
+            mergeAndSaveData(importedAccounts, importedPasswords)
+
+            // If app had no PIN set (fresh reinstall), set the entered PIN as the app PIN!
+            if (_lockPin.value.isBlank()) {
+                _lockPin.value = enteredPin.trim()
+                prefs.edit().putString("lock_pin", enteredPin.trim()).apply()
+            } else if (_lockPin.value != enteredPin.trim()) {
+                // If app already had a new PIN set, keep local PIN and update cloud backup so they match!
+                backupToDriveNow { _, _ -> }
+            }
+
+            _showRestorePinDialog.value = false
+            _restorePinErrorMessage.value = null
+            pendingBackupBytesForRestore = null
+
+            val status = "Restored ${importedPasswords.size} passwords & ${importedAccounts.size} TOTP accounts"
+            drivePrefs.lastSyncStatusMessage = status
+            _driveSyncMessage.value = status
+            _isDriveSyncing.value = false
+
+            withContext(Dispatchers.Main) {
+                onResult(true, "Successfully unlocked and restored your vault!", importedPasswords.size, importedAccounts.size)
             }
         }
     }

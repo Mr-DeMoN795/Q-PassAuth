@@ -1,6 +1,7 @@
 package com.example.athu.ui.theme
 
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 
 // Android Material 3 Obsidian Cyber & Sunset Ember Palette
 val M3ObsidianDark = Color(0xFF0F1017)
@@ -68,3 +69,70 @@ val M3CodeBlue = Color(0xFFFF8599)
 val M3TimerWarning = Color(0xFFFFB300)
 val M3TimerCritical = Color(0xFFFF334B)
 val M3Success = Color(0xFF00E676)
+
+/**
+ * Dynamic Material 3 theme colors generated based on user-selected hue / primary color.
+ */
+data class AppThemeColors(
+    val primary: Color,
+    val vibrant: Color,
+    val light: Color,
+    val dark: Color,
+    val deep: Color,
+    val gradientTop: Color,
+    val gradientMid: Color,
+    val gradientDark: Color,
+    val bannerStart: Color,
+    val bannerEnd: Color,
+    val hexCode: String
+)
+
+/**
+ * Palette presets for quick segment selection.
+ */
+data class ColorSegmentPreset(
+    val name: String,
+    val color: Color
+)
+
+val ColorSegmentPresets = listOf(
+    ColorSegmentPreset("Cherry Red", Color(0xFFE50914)),
+    ColorSegmentPreset("Flame Orange", Color(0xFFFF6D00)),
+    ColorSegmentPreset("Sunset Amber", Color(0xFFFFB300)),
+    ColorSegmentPreset("Emerald Green", Color(0xFF00E676)),
+    ColorSegmentPreset("Cyber Cyan", Color(0xFF00E5FF)),
+    ColorSegmentPreset("Electric Blue", Color(0xFF2979FF)),
+    ColorSegmentPreset("Neon Purple", Color(0xFF9D4EDD)),
+    ColorSegmentPreset("Hot Magenta", Color(0xFFFF1493)),
+    ColorSegmentPreset("Rose Pink", Color(0xFFFF4081))
+)
+
+fun computeAppThemeColors(baseColor: Color): AppThemeColors {
+    val hsv = FloatArray(3)
+    val argb = baseColor.toArgb()
+    android.graphics.Color.colorToHSV(argb, hsv)
+    val hue = hsv[0]
+    val sat = hsv[1].coerceIn(0.55f, 1f)
+    val value = hsv[2].coerceIn(0.75f, 1f)
+
+    val vibrantArgb = android.graphics.Color.HSVToColor(floatArrayOf(hue, 1f, 1f))
+    val lightArgb = android.graphics.Color.HSVToColor(floatArrayOf(hue, (sat * 0.45f).coerceAtLeast(0.35f), 1f))
+    val darkArgb = android.graphics.Color.HSVToColor(floatArrayOf(hue, sat, 0.55f))
+    val deepArgb = android.graphics.Color.HSVToColor(floatArrayOf(hue, 1f, 0.10f))
+
+    val hex = String.format("#%06X", (0xFFFFFF and argb))
+
+    return AppThemeColors(
+        primary = baseColor,
+        vibrant = Color(vibrantArgb),
+        light = Color(lightArgb),
+        dark = Color(darkArgb),
+        deep = Color(deepArgb),
+        gradientTop = baseColor,
+        gradientMid = Color(darkArgb),
+        gradientDark = Color(deepArgb),
+        bannerStart = baseColor,
+        bannerEnd = Color(darkArgb),
+        hexCode = hex
+    )
+}

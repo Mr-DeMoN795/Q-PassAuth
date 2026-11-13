@@ -32,6 +32,13 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.unit.IntOffset
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.athu.ui.AuthViewModel
@@ -80,10 +87,15 @@ fun SettingsScreen(
     var manualEmailInput by remember { mutableStateOf("") }
     var showFrequencyDropdown by remember { mutableStateOf(false) }
 
+    val themeColors = LocalAppThemeColors.current
+    val currentThemePrimaryColor by viewModel.themePrimaryColor.collectAsState()
+    val showRestorePinDialog by viewModel.showRestorePinDialog.collectAsState()
+    val restorePinErrorMessage by viewModel.restorePinErrorMessage.collectAsState()
+
     val ambientBackground = Brush.verticalGradient(
-        0.0f to CherryGradientTop,
-        0.20f to CherryGradientMid,
-        0.45f to CherryGradientDark,
+        0.0f to themeColors.gradientTop,
+        0.20f to themeColors.gradientMid,
+        0.45f to themeColors.gradientDark,
         1.0f to M3ObsidianDark
     )
 
@@ -320,7 +332,7 @@ fun SettingsScreen(
                                         }
                                     },
                                     modifier = Modifier.weight(1f),
-                                    colors = ButtonDefaults.buttonColors(containerColor = CherryRedPrimary),
+                                    colors = ButtonDefaults.buttonColors(containerColor = themeColors.primary),
                                     shape = RoundedCornerShape(14.dp),
                                     enabled = !isDriveSyncing
                                 ) {
@@ -363,7 +375,7 @@ fun SettingsScreen(
                             ) {
                                 Column {
                                     Text("Auto-Backup Frequency", fontSize = 14.sp, color = Color.White)
-                                    Text(driveBackupFrequency.label, fontSize = 12.sp, color = CherryRedLight)
+                                    Text(driveBackupFrequency.label, fontSize = 12.sp, color = themeColors.light)
                                 }
 
                                 Box {
@@ -404,7 +416,7 @@ fun SettingsScreen(
                                     onConnectGoogleDrive()
                                 },
                                 modifier = Modifier.fillMaxWidth(),
-                                colors = ButtonDefaults.buttonColors(containerColor = CherryRedPrimary),
+                                colors = ButtonDefaults.buttonColors(containerColor = themeColors.primary),
                                 shape = RoundedCornerShape(14.dp)
                             ) {
                                 Icon(AppIcons.CloudSync, null, modifier = Modifier.size(18.dp))
@@ -424,7 +436,22 @@ fun SettingsScreen(
                     }
                 }
 
-                // SECTION 2: SYSTEM AUTOFILL STATUS & SETUP
+                // SECTION 2: APP COLOR THEME & SEGMENT PICKER
+                item {
+                    ColorThemeCard(
+                        currentThemeColor = currentThemePrimaryColor,
+                        onApplyColor = { chosenColor ->
+                            viewModel.setThemePrimaryColor(chosenColor.toArgb())
+                            Toast.makeText(context, "Theme color updated!", Toast.LENGTH_SHORT).show()
+                        },
+                        onResetColor = {
+                            viewModel.resetThemeColor()
+                            Toast.makeText(context, "Reset to default Cherry Red", Toast.LENGTH_SHORT).show()
+                        }
+                    )
+                }
+
+                // SECTION 3: SYSTEM AUTOFILL STATUS & SETUP
                 item {
                     SettingsCard(title = "AutoFill Service", icon = AppIcons.MagicWand) {
                         Row(
@@ -505,7 +532,11 @@ fun SettingsScreen(
                                 },
                                 colors = SwitchDefaults.colors(
                                     checkedThumbColor = Color.White,
-                                    checkedTrackColor = CherryRedPrimary
+                                    checkedTrackColor = themeColors.primary,
+                                    checkedBorderColor = themeColors.primary,
+                                    uncheckedThumbColor = Color(0xFFD6D9E6),
+                                    uncheckedTrackColor = Color(0xFF2B2E3F),
+                                    uncheckedBorderColor = Color(0xFF6E7491)
                                 )
                             )
                         }
@@ -528,7 +559,11 @@ fun SettingsScreen(
                                     onCheckedChange = { viewModel.toggleFingerprint(it) },
                                     colors = SwitchDefaults.colors(
                                         checkedThumbColor = Color.White,
-                                        checkedTrackColor = CherryRedPrimary
+                                        checkedTrackColor = themeColors.primary,
+                                        checkedBorderColor = themeColors.primary,
+                                        uncheckedThumbColor = Color(0xFFD6D9E6),
+                                        uncheckedTrackColor = Color(0xFF2B2E3F),
+                                        uncheckedBorderColor = Color(0xFF6E7491)
                                     )
                                 )
                             }
@@ -697,7 +732,7 @@ fun SettingsScreen(
                                 showManualEmailDialog = false
                             }
                         },
-                        colors = ButtonDefaults.buttonColors(containerColor = CherryRedPrimary)
+                        colors = ButtonDefaults.buttonColors(containerColor = themeColors.primary)
                     ) {
                         Text("Connect")
                     }
@@ -710,6 +745,199 @@ fun SettingsScreen(
                 containerColor = Color(0xFF1F212E)
             )
         }
+
+        // Dedicated PIN/Password Prompt Dialog for Google Drive Decryption
+        if (showRestorePinDialog) {
+            RestorePinDialog(
+                onDismiss = { viewModel.hideRestorePinDialog() },
+                onRestoreWithPin = { pin ->
+                    viewModel.restoreFromDriveWithPin(pin) { success, msg, _, _ ->
+                        (context as? Activity)?.runOnUiThread {
+                            Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                        }
+                    }
+                },
+                errorMessage = restorePinErrorMessage
+            )
+        }
+    }
+}
+
+/**
+ * Interactive Color Theme picker with preset segment chips, draggable hue spectrum slider,
+ * live preview swatch, and apply button.
+ */
+@Composable
+private fun ColorThemeCard(
+    currentThemeColor: Color,
+    onApplyColor: (Color) -> Unit,
+    onResetColor: () -> Unit
+) {
+    val haptic = LocalHapticFeedback.current
+    val density = androidx.compose.ui.platform.LocalDensity.current
+
+    val initialHue = remember(currentThemeColor) {
+        val hsv = FloatArray(3)
+        android.graphics.Color.colorToHSV(currentThemeColor.toArgb(), hsv)
+        hsv[0]
+    }
+
+    var selectedHue by remember(initialHue) { mutableFloatStateOf(initialHue) }
+    var pendingColor by remember(currentThemeColor) { mutableStateOf(currentThemeColor) }
+
+    val rainbowBrush = remember {
+        Brush.horizontalGradient(
+            colors = listOf(
+                Color(0xFFFF0000), // 0° Red
+                Color(0xFFFF7F00), // 30° Orange
+                Color(0xFFFFFF00), // 60° Yellow
+                Color(0xFF00FF00), // 120° Green
+                Color(0xFF00FFFF), // 180° Cyan
+                Color(0xFF0000FF), // 240° Blue
+                Color(0xFF7F00FF), // 270° Violet
+                Color(0xFFFF00FF), // 300° Magenta
+                Color(0xFFFF0000)  // 360° Red
+            )
+        )
+    }
+
+    SettingsCard(title = "App Theme Color", icon = AppIcons.Tune) {
+        Text(
+            text = "Slide the circle anywhere along the color slider to pick your favorite theme color, then tap Apply.",
+            fontSize = 13.sp,
+            color = M3TextSecondary,
+            lineHeight = 17.sp
+        )
+
+        Spacer(modifier = Modifier.height(16.dp))
+
+        // Segment Hue Spectrum Slider with Draggable Circle Thumb
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp)
+                .pointerInput(Unit) {
+                    detectTapGestures { offset ->
+                        val thumbSizePx = with(density) { 32.dp.toPx() }
+                        val maxTravelPx = (size.width - thumbSizePx).coerceAtLeast(1f)
+                        val ratio = ((offset.x - thumbSizePx / 2f) / maxTravelPx).coerceIn(0f, 1f)
+                        selectedHue = ratio * 360f
+                        val argb = android.graphics.Color.HSVToColor(floatArrayOf(selectedHue, 0.95f, 0.92f))
+                        pendingColor = Color(argb)
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    }
+                }
+                .pointerInput(Unit) {
+                    detectDragGestures { change, _ ->
+                        change.consume()
+                        val thumbSizePx = with(density) { 32.dp.toPx() }
+                        val maxTravelPx = (size.width - thumbSizePx).coerceAtLeast(1f)
+                        val ratio = ((change.position.x - thumbSizePx / 2f) / maxTravelPx).coerceIn(0f, 1f)
+                        selectedHue = ratio * 360f
+                        val argb = android.graphics.Color.HSVToColor(floatArrayOf(selectedHue, 0.95f, 0.92f))
+                        pendingColor = Color(argb)
+                    }
+                },
+            contentAlignment = Alignment.CenterStart
+        ) {
+            val totalWidthPx = constraints.maxWidth.toFloat()
+            val thumbSizePx = with(density) { 32.dp.toPx() }
+            val maxTravelPx = (totalWidthPx - thumbSizePx).coerceAtLeast(1f)
+            val thumbXPx = ((selectedHue / 360f) * maxTravelPx).coerceIn(0f, maxTravelPx)
+
+            // Rainbow spectrum track
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(24.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(rainbowBrush)
+                    .border(1.dp, Color(0x55FFFFFF), RoundedCornerShape(12.dp))
+            )
+
+            // Movable circle thumb
+            Box(
+                modifier = Modifier
+                    .offset { IntOffset(thumbXPx.toInt(), 0) }
+                    .size(32.dp)
+                    .clip(CircleShape)
+                    .background(pendingColor)
+                    .border(3.5.dp, Color.White, CircleShape)
+            )
+        }
+
+        Spacer(modifier = Modifier.height(14.dp))
+
+        // Color Swatch Preview & Reset Action
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = Color(0xFF13141E),
+            border = BorderStroke(1.dp, Color(0x25FFFFFF)),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier
+                            .size(30.dp)
+                            .clip(CircleShape)
+                            .background(pendingColor)
+                            .border(1.5.dp, Color.White, CircleShape)
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    val hex = String.format("#%06X", (0xFFFFFF and pendingColor.toArgb()))
+                    Column {
+                        Text("Selected Color", fontSize = 11.sp, color = M3TextSecondary)
+                        Text(hex, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                    }
+                }
+
+                TextButton(
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onResetColor()
+                        pendingColor = CherryRedPrimary
+                        val hsv = FloatArray(3)
+                        android.graphics.Color.colorToHSV(CherryRedPrimary.toArgb(), hsv)
+                        selectedHue = hsv[0]
+                    }
+                ) {
+                    Text("Reset to Red", fontSize = 12.sp, color = Color.White.copy(alpha = 0.7f))
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(14.dp))
+
+        // Apply Button
+        Button(
+            onClick = {
+                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                onApplyColor(pendingColor)
+            },
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(46.dp),
+            shape = RoundedCornerShape(23.dp),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = pendingColor,
+                contentColor = Color.White
+            )
+        ) {
+            Icon(AppIcons.Save, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = "Apply Color",
+                fontWeight = FontWeight.Bold,
+                fontSize = 14.sp
+            )
+        }
     }
 }
 
@@ -719,6 +947,7 @@ private fun SettingsCard(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     content: @Composable ColumnScope.() -> Unit
 ) {
+    val themeColors = LocalAppThemeColors.current
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(20.dp),
@@ -733,7 +962,7 @@ private fun SettingsCard(
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
-                    tint = CherryRedLight,
+                    tint = themeColors.light,
                     modifier = Modifier.size(20.dp)
                 )
                 Spacer(modifier = Modifier.width(8.dp))

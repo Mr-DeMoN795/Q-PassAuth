@@ -74,4 +74,46 @@ class DriveCryptoTest {
         assertTrue(res.isSuccess)
         assertEquals(payload, res.getOrNull())
     }
+
+    @Test
+    fun testCaseInsensitiveEmailRecovery() {
+        val payload = """{"items":[{"name":"My Bank","pass":"secret"}]}"""
+        val uppercaseEmail = "User.Account@GMAIL.COM"
+        val lowercaseEmail = "user.account@gmail.com"
+        val pin = "9988"
+
+        val encrypted = DriveCryptoManager.encryptPayload(payload, uppercaseEmail, pin)
+        val decryptRes = DriveCryptoManager.decryptPayload(encrypted, lowercaseEmail, pin)
+
+        assertTrue("Must succeed despite email casing differences", decryptRes.isSuccess)
+        assertEquals(payload, decryptRes.getOrNull())
+    }
+
+    @Test
+    fun testCleanReinstallCustomPinRestore() {
+        val payload = """{"vault":"saved passwords"}"""
+        val email = "john@example.com"
+        val previousInstallPin = "7412"
+
+        // Backup saved on device 1 with PIN 7412
+        val encrypted = DriveCryptoManager.encryptPayload(payload, email, previousInstallPin)
+
+        // Device 2 clean install: app starts with default PIN "0000"
+        val initialAttempt = DriveCryptoManager.decryptPayloadMulti(
+            encrypted,
+            candidateAccountIds = listOf(email),
+            candidatePins = listOf("0000")
+        )
+        assertTrue("Initial restore without previous PIN must fail", initialAttempt.isFailure)
+
+        // User enters their previous PIN in the Restore PIN prompt dialog
+        val promptRestoreAttempt = DriveCryptoManager.decryptPayloadMulti(
+            encrypted,
+            candidateAccountIds = listOf(email),
+            candidatePins = listOf(previousInstallPin)
+        )
+        assertTrue("Restore must succeed when previous PIN is entered", promptRestoreAttempt.isSuccess)
+        assertEquals(payload, promptRestoreAttempt.getOrNull())
+    }
 }
+

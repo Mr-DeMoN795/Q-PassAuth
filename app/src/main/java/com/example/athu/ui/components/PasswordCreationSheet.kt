@@ -58,6 +58,7 @@ fun PasswordCreationSheet(
     modifier: Modifier = Modifier
 ) {
     val haptic = LocalHapticFeedback.current
+    val themeColors = LocalAppThemeColors.current
     BackHandler(onBack = onDismiss)
 
     var mode by remember { mutableStateOf(PasswordCreationMode.MANUAL_ENTRY) }
@@ -178,7 +179,7 @@ fun PasswordCreationSheet(
                                 .weight(1f)
                                 .fillMaxHeight()
                                 .clip(RoundedCornerShape(20.dp))
-                                .background(if (isManual) CherryRedPrimary else Color.Transparent)
+                                .background(if (isManual) themeColors.primary else Color.Transparent)
                                 .clickable {
                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     mode = PasswordCreationMode.MANUAL_ENTRY
@@ -200,7 +201,7 @@ fun PasswordCreationSheet(
                                 .weight(1f)
                                 .fillMaxHeight()
                                 .clip(RoundedCornerShape(20.dp))
-                                .background(if (isGen) CherryRedPrimary else Color.Transparent)
+                                .background(if (isGen) themeColors.primary else Color.Transparent)
                                 .clickable {
                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     mode = PasswordCreationMode.GENERATOR
@@ -239,7 +240,7 @@ fun PasswordCreationSheet(
                                     singleLine = true,
                                     modifier = Modifier.fillMaxWidth(),
                                     colors = OutlinedTextFieldDefaults.colors(
-                                        focusedBorderColor = CherryRedLight,
+                                        focusedBorderColor = themeColors.light,
                                         unfocusedBorderColor = Color(0x35FFFFFF),
                                         focusedTextColor = Color.White,
                                         unfocusedTextColor = Color.White
@@ -253,7 +254,7 @@ fun PasswordCreationSheet(
                                     singleLine = true,
                                     modifier = Modifier.fillMaxWidth(),
                                     colors = OutlinedTextFieldDefaults.colors(
-                                        focusedBorderColor = CherryRedLight,
+                                        focusedBorderColor = themeColors.light,
                                         unfocusedBorderColor = Color(0x35FFFFFF),
                                         focusedTextColor = Color.White,
                                         unfocusedTextColor = Color.White
@@ -271,13 +272,13 @@ fun PasswordCreationSheet(
                                             Icon(
                                                 imageVector = if (showPassword) AppIcons.VisibilityOff else AppIcons.Visibility,
                                                 contentDescription = null,
-                                                tint = CherryRedLight
+                                                tint = themeColors.light
                                             )
                                         }
                                     },
                                     modifier = Modifier.fillMaxWidth(),
                                     colors = OutlinedTextFieldDefaults.colors(
-                                        focusedBorderColor = CherryRedLight,
+                                        focusedBorderColor = themeColors.light,
                                         unfocusedBorderColor = Color(0x35FFFFFF),
                                         focusedTextColor = Color.White,
                                         unfocusedTextColor = Color.White
@@ -291,7 +292,7 @@ fun PasswordCreationSheet(
                                     singleLine = true,
                                     modifier = Modifier.fillMaxWidth(),
                                     colors = OutlinedTextFieldDefaults.colors(
-                                        focusedBorderColor = CherryRedLight,
+                                        focusedBorderColor = themeColors.light,
                                         unfocusedBorderColor = Color(0x35FFFFFF),
                                         focusedTextColor = Color.White,
                                         unfocusedTextColor = Color.White
@@ -304,7 +305,7 @@ fun PasswordCreationSheet(
                                     label = { Text("Notes (optional)") },
                                     modifier = Modifier.fillMaxWidth(),
                                     colors = OutlinedTextFieldDefaults.colors(
-                                        focusedBorderColor = CherryRedLight,
+                                        focusedBorderColor = themeColors.light,
                                         unfocusedBorderColor = Color(0x35FFFFFF),
                                         focusedTextColor = Color.White,
                                         unfocusedTextColor = Color.White
@@ -326,7 +327,7 @@ fun PasswordCreationSheet(
                                         .height(50.dp),
                                     enabled = title.isNotBlank() && password.isNotBlank(),
                                     shape = RoundedCornerShape(16.dp),
-                                    colors = ButtonDefaults.buttonColors(containerColor = CherryRedPrimary)
+                                    colors = ButtonDefaults.buttonColors(containerColor = themeColors.primary)
                                 ) {
                                     Text("Save Password", fontWeight = FontWeight.Bold, fontSize = 15.sp)
                                 }
@@ -361,7 +362,7 @@ fun PasswordCreationSheet(
                                                 .weight(1f)
                                                 .fillMaxHeight()
                                                 .clip(RoundedCornerShape(18.dp))
-                                                .background(if (isSelected) CherryRedPrimary else Color.Transparent)
+                                                .background(if (isSelected) themeColors.primary else Color.Transparent)
                                                 .clickable {
                                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                     generatorType = type
@@ -409,13 +410,13 @@ fun PasswordCreationSheet(
                                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                 regenerate()
                                             }) {
-                                                Icon(Icons.Default.Refresh, "Regenerate", tint = CherryRedLight)
+                                                Icon(Icons.Default.Refresh, "Regenerate", tint = themeColors.light)
                                             }
                                             IconButton(onClick = {
                                                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                                 onCopyGeneratedPassword(currentGeneratedPassword)
                                             }) {
-                                                Icon(AppIcons.ContentCopy, "Copy", tint = CherryRedLight)
+                                                Icon(AppIcons.ContentCopy, "Copy", tint = themeColors.light)
                                             }
                                         }
                                     }
@@ -432,7 +433,7 @@ fun PasswordCreationSheet(
                                             horizontalArrangement = Arrangement.SpaceBetween
                                         ) {
                                             Text("Password Length", fontSize = 14.sp, color = Color.White)
-                                            Text("$length chars", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = CherryRedLight)
+                                            Text("$length chars", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = themeColors.light)
                                         }
 
                                         Slider(
@@ -444,8 +445,8 @@ fun PasswordCreationSheet(
                                             valueRange = 8f..32f,
                                             steps = 24,
                                             colors = SliderDefaults.colors(
-                                                thumbColor = CherryRedPrimary,
-                                                activeTrackColor = CherryRedPrimary
+                                                thumbColor = themeColors.primary,
+                                                activeTrackColor = themeColors.primary
                                             )
                                         )
 
@@ -472,7 +473,7 @@ fun PasswordCreationSheet(
                                             horizontalArrangement = Arrangement.SpaceBetween
                                         ) {
                                             Text("Number of Words", fontSize = 14.sp, color = Color.White)
-                                            Text("$passphraseWords words", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = CherryRedLight)
+                                            Text("$passphraseWords words", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = themeColors.light)
                                         }
 
                                         Slider(
@@ -484,8 +485,8 @@ fun PasswordCreationSheet(
                                             valueRange = 3f..8f,
                                             steps = 5,
                                             colors = SliderDefaults.colors(
-                                                thumbColor = CherryRedPrimary,
-                                                activeTrackColor = CherryRedPrimary
+                                                thumbColor = themeColors.primary,
+                                                activeTrackColor = themeColors.primary
                                             )
                                         )
 
@@ -504,12 +505,12 @@ fun PasswordCreationSheet(
                                                     Box(
                                                         modifier = Modifier
                                                             .clip(RoundedCornerShape(10.dp))
-                                                            .background(if (isSel) CherryRedPrimary else Color(0xFF13141E))
-                                                            .border(1.dp, if (isSel) CherryRedLight else Color(0x35FFFFFF), RoundedCornerShape(10.dp))
+                                                            .background(if (isSel) themeColors.primary else Color(0xFF13141E))
+                                                            .border(1.dp, if (isSel) themeColors.light else Color(0x35FFFFFF), RoundedCornerShape(10.dp))
                                                             .clickable {
                                                                 passphraseSeparator = sep
                                                                 regenerate()
-                                                            }
+                                                             }
                                                             .padding(horizontal = 10.dp, vertical = 6.dp)
                                                     ) {
                                                         Text(name, fontSize = 12.sp, color = if (isSel) Color.White else M3TextSecondary)
@@ -526,7 +527,7 @@ fun PasswordCreationSheet(
                                             horizontalArrangement = Arrangement.SpaceBetween
                                         ) {
                                             Text("PIN Length", fontSize = 14.sp, color = Color.White)
-                                            Text("$pinLength digits", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = CherryRedLight)
+                                            Text("$pinLength digits", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = themeColors.light)
                                         }
 
                                         Slider(
@@ -538,8 +539,8 @@ fun PasswordCreationSheet(
                                             valueRange = 4f..12f,
                                             steps = 8,
                                             colors = SliderDefaults.colors(
-                                                thumbColor = CherryRedPrimary,
-                                                activeTrackColor = CherryRedPrimary
+                                                thumbColor = themeColors.primary,
+                                                activeTrackColor = themeColors.primary
                                             )
                                         )
                                     }
@@ -558,7 +559,7 @@ fun PasswordCreationSheet(
                                         .fillMaxWidth()
                                         .height(50.dp),
                                     shape = RoundedCornerShape(16.dp),
-                                    colors = ButtonDefaults.buttonColors(containerColor = CherryRedPrimary)
+                                    colors = ButtonDefaults.buttonColors(containerColor = themeColors.primary)
                                 ) {
                                     Icon(AppIcons.Key, null, modifier = Modifier.size(18.dp))
                                     Spacer(modifier = Modifier.width(8.dp))
@@ -579,6 +580,7 @@ private fun CharacterOptionRow(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit
 ) {
+    val themeColors = LocalAppThemeColors.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -592,7 +594,11 @@ private fun CharacterOptionRow(
             onCheckedChange = onCheckedChange,
             colors = SwitchDefaults.colors(
                 checkedThumbColor = Color.White,
-                checkedTrackColor = CherryRedPrimary
+                checkedTrackColor = themeColors.primary,
+                checkedBorderColor = themeColors.primary,
+                uncheckedThumbColor = Color(0xFFD6D9E6),
+                uncheckedTrackColor = Color(0xFF2B2E3F),
+                uncheckedBorderColor = Color(0xFF6E7491)
             )
         )
     }

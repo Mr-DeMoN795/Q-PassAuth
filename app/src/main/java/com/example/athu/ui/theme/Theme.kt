@@ -54,11 +54,29 @@ private val M3CyberDarkColorScheme = darkColorScheme(
     onErrorContainer = Color(0xFFFFDAD6)
 )
 
+val LocalAppThemeColors = androidx.compose.runtime.staticCompositionLocalOf {
+    computeAppThemeColors(CherryRedPrimary)
+}
+
 @Composable
 fun AthuTheme(
+    primaryColor: Color = CherryRedPrimary,
     content: @Composable () -> Unit
 ) {
-    val colorScheme = M3CyberDarkColorScheme
+    val themeColors = androidx.compose.runtime.remember(primaryColor) {
+        computeAppThemeColors(primaryColor)
+    }
+
+    val dynamicColorScheme = androidx.compose.runtime.remember(themeColors) {
+        M3CyberDarkColorScheme.copy(
+            primary = themeColors.primary,
+            secondary = themeColors.vibrant,
+            tertiary = themeColors.light,
+            primaryContainer = themeColors.deep,
+            onPrimary = Color.White
+        )
+    }
+
     val view = LocalView.current
     if (!view.isInEditMode) {
         SideEffect {
@@ -73,10 +91,14 @@ fun AthuTheme(
         }
     }
 
-    MaterialTheme(
-        colorScheme = colorScheme,
-        typography = Typography,
-        shapes = M3Shapes,
-        content = content
-    )
+    androidx.compose.runtime.CompositionLocalProvider(
+        LocalAppThemeColors provides themeColors
+    ) {
+        MaterialTheme(
+            colorScheme = dynamicColorScheme,
+            typography = Typography,
+            shapes = M3Shapes,
+            content = content
+        )
+    }
 }

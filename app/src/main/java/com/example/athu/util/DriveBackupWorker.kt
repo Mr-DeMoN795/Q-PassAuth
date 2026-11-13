@@ -41,8 +41,9 @@ class DriveBackupWorker(
             val accounts = storage.loadTotpAccounts()
             val passwords = storage.loadPasswords()
 
+            val primaryId = email.lowercase().trim().ifBlank { accountId.lowercase().trim() }
             val jsonPayload = UniversalBackupHandler.exportToJson(accounts, passwords)
-            val encryptedBytes = DriveCryptoManager.encryptPayload(jsonPayload, accountId, pin)
+            val encryptedBytes = DriveCryptoManager.encryptPayload(jsonPayload, primaryId, pin)
 
             val tokenResult = GoogleDriveClient.getAccessToken(applicationContext, email)
             if (tokenResult.isFailure) {
