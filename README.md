@@ -1,136 +1,89 @@
-# Q-PassAuth
+# Offline Password Manager
 
-A secure, offline TOTP (Time-based One-Time Password) authenticator app for Android, built with Kotlin and Jetpack Compose.
+An Android password manager and 2FA (TOTP) authenticator built with Kotlin and Jetpack Compose (Material Design 3). Store passwords and 2FA codes locally on-device, autofill logins across Android apps and browsers, export/import across major password managers, and optionally sync backups to your private Google Drive `appDataFolder`.
 
-![TOTP](https://ik.imagekit.io/clvzfqdyy/TOTP.png?updatedAt=1754099646756)
-![](https://ik.imagekit.io/clvzfqdyy/Pass.png?updatedAt=1754099646750)
-![](https://ik.imagekit.io/clvzfqdyy/Pass2.png?updatedAt=1754099646688)
-![](https://ik.imagekit.io/clvzfqdyy/Pass3.png?updatedAt=1754099646843)
+---
 
 ## Features
 
-- **Offline Operation**: No internet connection required - works completely offline
-- **TOTP Generation**: Generates 6-digit codes using RFC 6238 standard
-- **30-Second Refresh**: Codes update every 30 seconds with countdown timer
-- **Local Storage**: All accounts stored securely in local CSV file
-- **Manual Entry**: Add accounts by entering account name, secret key, and optional issuer
-- **Modern UI**: Clean, Material Design 3 interface built with Jetpack Compose
-- **Password Manager**: Store and manage passwords with categories and notes
-- **Password Generator**: Generate secure passwords, passphrases, and PINs
-- **Backup & Restore**: Export/import data in JSON and CSV formats
+### Password Vault & 2FA Authenticator
+- **Passwords & 2FA in One Place:** Swipe between **Passwords** and **2FA Codes** via a horizontal pager and floating glassmorphic bottom dock.
+- **RFC 6238 TOTP Generator:** Generates 6-digit HMAC-SHA1 codes with a 30-second countdown timer and Base32 secret decoding (`otpauth://` URI support included).
+- **Instant Search & Multi-Select Actions:** Search passwords across titles, usernames, URLs, notes, and categories; search 2FA accounts by name or issuer. Long-press to bulk-share formatted credentials or bulk-delete with **Undo** support.
+- **Built-in Password Generator:** Generate customizable random passwords (length, uppercase, lowercase, numbers, symbols), multi-word passphrases, or numeric PINs directly from the creation sheet.
 
-## Technical Details
+### Android System AutoFill
+- **System-Wide AutoFill Service (`QPassAuthAutofillService`):** Automatically matches saved logins by web domain (for browsers/WebViews) and package name (for native Android apps).
+- **Auto-Capture New Logins:** Prompts to save newly entered usernames and passwords (`SaveInfo`).
+- **Lock-Protected Autofill (`AutofillAuthActivity`):** Requires PIN or biometric verification before filling credentials when App Lock is enabled.
 
-### Architecture
-- **Language**: Kotlin
-- **UI Framework**: Jetpack Compose
-- **Architecture Pattern**: MVVM with ViewModel
-- **Storage**: Local CSV file in app's internal storage
-- **TOTP Implementation**: Custom implementation following RFC 6238
+### Security & Personalization
+- **App Lock & Biometrics:** Optional Master PIN lock screen with fingerprint/biometric unlock (`androidx.biometric`) and configurable Auto-Lock Timeout (`Immediate`, `30 seconds`, `1 minute`, `5 minutes`), plus an instant **Lock Vault Immediately** action.
+- **Dynamic Theme Color Picker:** Full-spectrum hue slider in Settings to customize the app's accent color and ambient gradient (with one-tap reset to the default Cherry Red).
 
-### Security Features
-- No network permissions required
-- All data stored locally on device
-- Base32 secret key validation
-- HMAC-SHA1 algorithm for TOTP generation
+### Universal Backup, Import & Cloud Sync
+- **Local Exports:**
+  - **JSON** (native vault + Bitwarden/KeePassXC-compatible `items` array)
+  - **Universal CSV** (`title,url,username,password,notes,totp,category`)
+  - **Bitwarden CSV** (including `otpauth://` TOTP URIs)
+- **Universal Imports:** Automatically detects and imports backups from:
+  - Offline Password Manager (JSON / CSV)
+  - Bitwarden (JSON / CSV)
+  - Aegis Authenticator, 2FAS Authenticator, andOTP, Proton Pass (JSON / CSV)
+  - Google Chrome, 1Password, KeePass / KeePassXC, LastPass, Dashlane, Firefox, and Apple Safari (CSV)
+- **Google Drive Cloud Backup (Optional):**
+  - Connects via Google Identity (`AuthorizationClient` / `GoogleSignIn`) using the private `https://www.googleapis.com/auth/drive.appdata` scope.
+  - Stores `vault_backup.json` in your hidden, app-private Google Drive `appDataFolder` (with fallback decryption support for legacy `vault_backup.enc` backups).
+  - Supports manual **Backup Now**, **Restore** (merges without overwriting existing records), empty-vault overwrite protection, and scheduled background backups (**Off**, **Daily**, **Weekly**, **Monthly**) via AndroidX `WorkManager`.
 
-### File Structure
-```
-Q-PassAuth/
-├── .gitignore
-├── README.md
-├── LICENSE
-├── app/
-│   ├── src/
-│   │   ├── main/
-│   │   │   ├── AndroidManifest.xml
-│   │   │   ├── java/com/qpassauth/
-│   │   │   │   ├── MainActivity.kt
-│   │   │   │   ├── ui/
-│   │   │   │   ├── data/
-│   │   │   │   ├── utils/
-│   │   │   │   └── viewmodel/
-│   │   │   └── res/
-│   │   │       ├── layout/
-│   │   │       ├── values/
-│   │   │       └── drawable/
-├── build.gradle (project level)
-├── app/build.gradle (module level)
-└── docs/
-    ├── ARCHITECTURE.md
-    ├── FEATURES.md
-    └── UI_DESIGN.md
+---
 
-```
+## Tech Stack
 
-## Usage
+| Component | Details |
+| :--- | :--- |
+| **Language** | Kotlin `2.0.21` |
+| **UI Framework** | Jetpack Compose + Material Design 3 (Compose BOM `2024.09.00`) |
+| **Architecture** | MVVM (`AuthViewModel` + `StateFlow`) |
+| **SDK Targets** | `minSdk 33` · `targetSdk 36` · `compileSdk 36` · Java 11 |
+| **Local Storage** | On-device CSV files (`passwords.csv`, `totp_accounts.csv`) + `SharedPreferences` |
+| **Background Sync** | AndroidX `WorkManager` (`DriveBackupWorker`) |
+| **Authentication & Drive** | `play-services-auth` (`AuthorizationClient`, `GoogleSignIn`, `GoogleAuthUtil`) + Drive REST API v3 |
+| **Image Loading & JSON** | `Coil` (`2.6.0`), `Gson` (`2.10.1`) |
 
-### TOTP Authentication
-1. Add TOTP accounts manually by entering account name, secret key, and optional issuer
-2. View generated 6-digit codes that update every 30 seconds
-3. Monitor countdown timer for code refresh
+---
 
-### Password Management
-1. Store passwords with titles, usernames, URLs, notes, and categories
-2. Show/hide passwords with toggle button
-3. Copy passwords to clipboard
-4. Generate secure passwords using the built-in generator
+## Permissions
 
-### Password Generator
-1. Choose between Password, Passphrase, or PIN generation
-2. Configure length and character types for passwords
-3. Set word count for passphrases
-4. Set length for PIN codes
-5. Copy generated passwords to clipboard
-6. Use generated passwords directly in password entries
+Declared in `app/src/main/AndroidManifest.xml`:
+- `android.permission.USE_BIOMETRIC` — Fingerprint / biometric vault unlock and autofill verification.
+- `android.permission.INTERNET` — Google Sign-In profile lookup and Google Drive `appDataFolder` backup/restore.
+- `android.permission.ACCESS_NETWORK_STATE` — Network availability constraints for scheduled `WorkManager` backups.
+- `android.permission.BIND_AUTOFILL_SERVICE` — System service binding for `QPassAuthAutofillService`.
 
-### Backup & Restore
-1. Export data in JSON or CSV format
-2. Import data from JSON format
-3. Create encrypted backups with password protection
-4. Restore from encrypted backups
+---
 
-## Building the App
+## Project Structure
 
-### Prerequisites
-- Android Studio Hedgehog or later
-- Android SDK 33 or higher
-- Kotlin 2.0.21
-
-### Build Steps
-1. Clone the repository
-2. Open in Android Studio
-3. Sync Gradle files
-4. Build and run on device or emulator
-
-```bash
-./gradlew build
-./gradlew installDebug
-```
-
-## Security Notes
-
-- This app is designed for offline use only
-- No data is transmitted over the network
-- Secret keys are stored in plain text in local CSV file
-- Consider device security (screen lock, encryption) for additional protection
-
-## Testing
-
-The app includes unit tests for core functionality:
-- TOTP code generation
-- CSV storage operations
-- Data validation
-
-Run tests with:
-```bash
-./gradlew test
-```
-
-## License
-
-This project is open source and available under the MIT License.
-
-## Contributing
-
-Contributions are welcome! Please feel free to submit pull requests or open issues for bugs and feature requests. 
+```text
+app/src/main/java/com/example/athu/
+├── MainActivity.kt                  # Main UI shell, Pager, Floating Dock, Sign-In & File launchers
+├── data/
+│   └── TotpAccount.kt               # Data models: TotpAccount, PasswordEntry, BackupData
+├── service/
+│   ├── QPassAuthAutofillService.kt  # Android AutofillService & credential capture
+│   └── AutofillAuthActivity.kt      # PIN/Biometric prompt for locked autofill requests
+├── ui/
+│   ├── AuthViewModel.kt             # Vault state, PIN lock, theme color, local & Drive sync logic
+│   ├── components/                  # Compose screens, cards, PIN lock, password sheet, settings
+│   └── theme/                       # Color, Theme, Typography, and custom AppIcons
+└── util/
+    ├── BackupManager.kt             # Local export/import coordinator
+    ├── UniversalBackupHandler.kt    # Multi-format JSON & CSV parsers/exporters
+    ├── CsvStorage.kt / CsvUtils.kt  # Local CSV persistence & RFC-4180 CSV handling
+    ├── GoogleDriveClient.kt         # OAuth token retrieval & Drive v3 AppData REST client
+    ├── DriveBackupWorker.kt         # Periodic WorkManager cloud backup worker
+    ├── DriveBackupPreferences.kt    # Cloud sync settings & account metadata storage
+    ├── DriveCryptoManager.kt        # Legacy .enc backup decryption support
+    ├── PasswordGenerator.kt         # Random password, passphrase, and PIN generator
+    └── TotpGenerator.kt             # RFC 6238 HMAC-SHA1 TOTP generator & Base32 decoder
