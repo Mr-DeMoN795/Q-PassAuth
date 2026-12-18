@@ -10,6 +10,7 @@ import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.biometric.BiometricManager
 import android.view.WindowManager
@@ -18,9 +19,14 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.zIndex
 import androidx.biometric.BiometricPrompt
 import android.util.Log
+import androidx.lifecycle.lifecycleScope
+import com.example.athu.util.GoogleDriveClient
+import com.google.android.gms.auth.api.identity.AuthorizationRequest
+import com.google.android.gms.auth.api.identity.Identity
 import com.google.android.gms.auth.api.signin.GoogleSignIn
 import com.google.android.gms.auth.api.signin.GoogleSignInOptions
 import com.google.android.gms.common.api.ApiException
+import com.google.android.gms.common.api.CommonStatusCodes
 import com.google.android.gms.common.api.Scope
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
@@ -71,7 +77,9 @@ import com.example.athu.data.TotpAccount
 import com.example.athu.ui.AuthViewModel
 import com.example.athu.ui.components.*
 import com.example.athu.ui.theme.*
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class MainActivity : FragmentActivity() {
     private lateinit var authViewModel: AuthViewModel
@@ -96,77 +104,270 @@ class MainActivity : FragmentActivity() {
         }
     }
 
+    private fun runPendingDriveActionAfterConsent() {
+        authViewModel.onDriveConsentGranted()
+        when (authViewModel.pendingDriveAction) {
+            AuthViewModel.PendingDriveAction.RESTORE -> {
+                Toast.makeText(this, "Google Drive authorized. Restoring your vault...", Toast.LENGTH_SHORT).show()
+                authViewModel.restoreFromDriveNow { _, message, _, _ ->
+                    runOnUiThread {
+                        Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+                    }
+                }
+            }
+            AuthViewModel.PendingDriveAction.BACKUP -> {
+                Toast.makeText(this, "Google Drive authorized. Backing up vault...", Toast.LENGTH_SHORT).show()
+                authViewModel.backupToDriveNow { _, message ->
+                    runOnUiThread {
+                        Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+                    }
+                }
+            }
+            AuthViewModel.PendingDriveAction.NONE -> {
+                Toast.makeText(this, "Google Drive authorized & ready!", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
     private val driveConsentLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
         if (result.resultCode == RESULT_OK) {
-            when (authViewModel.pendingDriveAction) {
-                AuthViewModel.PendingDriveAction.RESTORE -> {
-                    Toast.makeText(this, "Google Drive authorized. Restoring your vault...", Toast.LENGTH_SHORT).show()
-                    authViewModel.restoreFromDriveNow { _, message, _, _ ->
-                        runOnUiThread {
-                            Toast.makeText(this, message, Toast.LENGTH_LONG).show()
-                        }
-                    }
+            runPendingDriveActionAfterConsent()
+        } else {
+            authViewModel.onDriveConsentDenied("Google Drive permission was cancelled.")
+        }
+    }
+
+    private val drivePendingConsentLauncher = registerForActivityResult(
+        ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        val data = result.data
+        if (result.resultCode == RESULT_OK && data != null) {
+            try {
+                val authResult = Identity.getAuthorizationClient(this)
+                    .getAuthorizationResultFromIntent(data)
+                val token = authResult.accessToken
+                if (!token.isNullOrBlank()) {
+                    GoogleDriveClient.cacheAccessToken(authViewModel.connectedDriveEmail.value, token)
+                    runPendingDriveActionAfterConsent()
+                } else {
+                    authViewModel.setDriveErrorMessage("Google Drive returned an empty access token.")
                 }
-                AuthViewModel.PendingDriveAction.BACKUP -> {
-                    Toast.makeText(this, "Google Drive authorized. Backing up vault...", Toast.LENGTH_SHORT).show()
-                    authViewModel.backupToDriveNow { _, message ->
-                        runOnUiThread {
-                            Toast.makeText(this, message, Toast.LENGTH_LONG).show()
-                        }
-                    }
+            } catch (e: ApiException) {
+                val info = GoogleDriveClient.formatAuthException(this, e)
+                if (info.isUserCancelled) {
+                    authViewModel.onDriveConsentDenied(info.userMessage)
+                } else {
+                    authViewModel.setDriveErrorMessage(info.userMessage)
+                    Toast.makeText(this, info.userMessage, Toast.LENGTH_LONG).show()
                 }
-                AuthViewModel.PendingDriveAction.NONE -> {
-                    Toast.makeText(this, "Google Drive authorization granted!", Toast.LENGTH_SHORT).show()
-                }
+            } catch (e: Exception) {
+                val msg = "Google Drive authorization error: ${e.message}"
+                authViewModel.setDriveErrorMessage(msg)
+                Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
             }
+            return@registerForActivityResult
+        }
+
+        if (data != null) {
+            try {
+                Identity.getAuthorizationClient(this).getAuthorizationResultFromIntent(data)
+                authViewModel.onDriveConsentDenied("Google Drive permission was cancelled.")
+            } catch (e: ApiException) {
+                val info = GoogleDriveClient.formatAuthException(this, e)
+                if (info.isUserCancelled) {
+                    authViewModel.onDriveConsentDenied(info.userMessage)
+                } else {
+                    authViewModel.setDriveErrorMessage(info.userMessage)
+                    Toast.makeText(this, info.userMessage, Toast.LENGTH_LONG).show()
+                }
+            } catch (_: Exception) {
+                authViewModel.onDriveConsentDenied("Google Drive permission was cancelled.")
+            }
+        } else {
+            authViewModel.onDriveConsentDenied("Google Drive permission was cancelled.")
         }
     }
 
     private val driveScope = Scope("https://www.googleapis.com/auth/drive.appdata")
+    private val emailScope = Scope("https://www.googleapis.com/auth/userinfo.email")
+    private val profileScope = Scope("https://www.googleapis.com/auth/userinfo.profile")
+    private val openIdScope = Scope("openid")
+
+    private val authorizationSignInLauncher = registerForActivityResult(
+        ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        val data = result.data
+        if (result.resultCode == RESULT_OK && data != null) {
+            try {
+                val authResult = Identity.getAuthorizationClient(this)
+                    .getAuthorizationResultFromIntent(data)
+                val token = authResult.accessToken
+                if (!token.isNullOrBlank()) {
+                    completeSignInWithAccessToken(token)
+                } else {
+                    authViewModel.setDriveErrorMessage("Google Sign-In did not return an access token.")
+                }
+            } catch (e: ApiException) {
+                val info = GoogleDriveClient.formatAuthException(this, e)
+                if (info.isUserCancelled) {
+                    authViewModel.onDriveConsentDenied(info.userMessage)
+                } else {
+                    authViewModel.setDriveErrorMessage(info.userMessage)
+                    Toast.makeText(this, info.userMessage, Toast.LENGTH_LONG).show()
+                }
+            } catch (e: Exception) {
+                val msg = "Google Sign-In error: ${e.message}"
+                authViewModel.setDriveErrorMessage(msg)
+                Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+            }
+            return@registerForActivityResult
+        }
+
+        // Handle RESULT_CANCELED without cascading into multiple redundant account pickers
+        if (data != null) {
+            try {
+                Identity.getAuthorizationClient(this).getAuthorizationResultFromIntent(data)
+                authViewModel.onDriveConsentDenied("Google Sign-In was cancelled.")
+            } catch (e: ApiException) {
+                val info = GoogleDriveClient.formatAuthException(this, e)
+                if (info.isUserCancelled) {
+                    authViewModel.onDriveConsentDenied(info.userMessage)
+                } else {
+                    authViewModel.setDriveErrorMessage(info.userMessage)
+                    Toast.makeText(this, info.userMessage, Toast.LENGTH_LONG).show()
+                }
+            } catch (_: Exception) {
+                authViewModel.onDriveConsentDenied("Google Sign-In was cancelled.")
+            }
+        } else {
+            authViewModel.onDriveConsentDenied("Google Sign-In was cancelled.")
+        }
+    }
 
     private val googleSignInLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
-        if (result.resultCode == RESULT_OK) {
-            val task = GoogleSignIn.getSignedInAccountFromIntent(result.data)
+        val data = result.data
+        if (data != null) {
+            val task = GoogleSignIn.getSignedInAccountFromIntent(data)
             try {
                 val account = task.getResult(ApiException::class.java)
-                if (account != null && account.email != null) {
-                    val accountId = account.id ?: account.email.orEmpty()
+                val resolvedEmail = account?.email ?: account?.account?.name
+                if (!resolvedEmail.isNullOrBlank()) {
+                    val accountId = account?.id ?: resolvedEmail
                     authViewModel.onGoogleAccountConnected(
-                        account.email!!,
+                        resolvedEmail,
                         accountId,
-                        account.displayName,
-                        account.photoUrl?.toString()
+                        account?.displayName,
+                        account?.photoUrl?.toString()
                     )
-                    Toast.makeText(this, "Connected Google Account: ${account.email}", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this, "Connected Google Account: $resolvedEmail", Toast.LENGTH_SHORT).show()
+                    authViewModel.verifyDriveAccessAfterSignIn()
+                } else {
+                    authViewModel.setDriveErrorMessage("Google Sign-In did not return an account email.")
                 }
             } catch (e: ApiException) {
-                if (e.statusCode == 12501) {
-                    Log.d("MainActivity", "User dismissed Google Sign-In")
-                } else if (e.statusCode == 10) {
-                    Log.w("MainActivity", "Google Sign-In code 10: OAuth client config check needed.")
-                    Toast.makeText(this, "Sign-in error 10: Please ensure SHA-1 matches in Cloud Console, or enter email below.", Toast.LENGTH_LONG).show()
+                val info = GoogleDriveClient.formatAuthException(this, e)
+                if (info.isUserCancelled) {
+                    authViewModel.onDriveConsentDenied(info.userMessage)
                 } else {
-                    Log.w("MainActivity", "Google Sign-In returned code: ${e.statusCode}")
-                    Toast.makeText(this, "Sign-In code ${e.statusCode}. You can also enter your email below.", Toast.LENGTH_LONG).show()
+                    authViewModel.setDriveErrorMessage(info.userMessage)
+                    Toast.makeText(this, info.userMessage, Toast.LENGTH_LONG).show()
                 }
             } catch (e: Exception) {
-                Log.w("MainActivity", "Google Sign-In exception: ${e.message}")
-                Toast.makeText(this, "Google Sign-In: ${e.message}", Toast.LENGTH_LONG).show()
+                authViewModel.setDriveErrorMessage("Google Sign-In failed: ${e.message}")
             }
-        } else if (result.resultCode == RESULT_CANCELED) {
-            Log.d("MainActivity", "Google Sign-In was cancelled by user")
+        } else {
+            authViewModel.onDriveConsentDenied("Google Sign-In was cancelled.")
+        }
+    }
+
+    private fun completeSignInWithAccessToken(token: String) {
+        lifecycleScope.launch(Dispatchers.IO) {
+            val userInfoResult = GoogleDriveClient.fetchUserInfo(token)
+            withContext(Dispatchers.Main) {
+                if (userInfoResult.isSuccess) {
+                    val info = userInfoResult.getOrThrow()
+                    GoogleDriveClient.cacheAccessToken(info.email, token)
+                    authViewModel.onGoogleAccountConnected(
+                        email = info.email,
+                        accountId = info.sub,
+                        displayName = info.name,
+                        photoUrl = info.pictureUrl
+                    )
+                    authViewModel.onDriveConsentGranted()
+                    Toast.makeText(this@MainActivity, "Connected Google Account: ${info.email}", Toast.LENGTH_SHORT).show()
+                } else {
+                    val cached = GoogleSignIn.getLastSignedInAccount(this@MainActivity)
+                    val fallbackEmail = cached?.email ?: cached?.account?.name
+                    if (!fallbackEmail.isNullOrBlank()) {
+                        GoogleDriveClient.cacheAccessToken(fallbackEmail, token)
+                        authViewModel.onGoogleAccountConnected(
+                            email = fallbackEmail,
+                            accountId = cached?.id ?: fallbackEmail,
+                            displayName = cached?.displayName,
+                            photoUrl = cached?.photoUrl?.toString()
+                        )
+                        authViewModel.onDriveConsentGranted()
+                        Toast.makeText(this@MainActivity, "Connected Google Account: $fallbackEmail", Toast.LENGTH_SHORT).show()
+                    } else {
+                        val err = userInfoResult.exceptionOrNull()?.message ?: "Could not retrieve Google profile"
+                        authViewModel.setDriveErrorMessage("Google profile lookup failed: $err")
+                        Toast.makeText(this@MainActivity, "Sign-in profile error: $err", Toast.LENGTH_LONG).show()
+                    }
+                }
+            }
         }
     }
 
     private fun launchGoogleSignIn() {
+        if (authViewModel.isDriveSyncing.value) return
+        authViewModel.setAuthInProgress(true, "Connecting to Google...")
+
+        try {
+            val authRequest = AuthorizationRequest.builder()
+                .setRequestedScopes(listOf(driveScope, emailScope, profileScope, openIdScope))
+                .build()
+            Identity.getAuthorizationClient(this)
+                .authorize(authRequest)
+                .addOnSuccessListener { authResult ->
+                    if (authResult.hasResolution() && authResult.pendingIntent != null) {
+                        authorizationSignInLauncher.launch(
+                            IntentSenderRequest.Builder(authResult.pendingIntent!!.intentSender).build()
+                        )
+                    } else if (!authResult.accessToken.isNullOrBlank()) {
+                        completeSignInWithAccessToken(authResult.accessToken!!)
+                    } else {
+                        authViewModel.setDriveErrorMessage("Google authorization returned an empty response.")
+                    }
+                }
+                .addOnFailureListener { e ->
+                    Log.w("MainActivity", "AuthorizationClient failure: ${e.message}")
+                    val isApiUnavailable = e is UnsupportedOperationException ||
+                        (e is ApiException && e.statusCode == CommonStatusCodes.API_NOT_CONNECTED)
+                    if (isApiUnavailable) {
+                        launchLegacyGoogleSignIn()
+                    } else {
+                        val info = GoogleDriveClient.formatAuthException(this, e)
+                        authViewModel.setDriveErrorMessage(info.userMessage)
+                        Toast.makeText(this, info.userMessage, Toast.LENGTH_LONG).show()
+                    }
+                }
+        } catch (e: Exception) {
+            Log.w("MainActivity", "AuthorizationClient failed to launch (${e.message})")
+            val info = GoogleDriveClient.formatAuthException(this, e)
+            authViewModel.setDriveErrorMessage(info.userMessage)
+            Toast.makeText(this, info.userMessage, Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun launchLegacyGoogleSignIn() {
         try {
             val gso = GoogleSignInOptions.Builder(GoogleSignInOptions.DEFAULT_SIGN_IN)
                 .requestEmail()
-                .requestScopes(driveScope)
+                .requestProfile()
                 .build()
             val client = GoogleSignIn.getClient(this, gso)
             client.signOut().addOnCompleteListener {
@@ -174,6 +375,7 @@ class MainActivity : FragmentActivity() {
             }
         } catch (e: Exception) {
             Log.w("MainActivity", "Failed to launch Google Sign-In intent: ${e.message}")
+            authViewModel.setDriveErrorMessage("Google Sign-In unavailable on this device: ${e.message}")
             Toast.makeText(this, "Google Sign-In unavailable: ${e.message}", Toast.LENGTH_LONG).show()
         }
     }
@@ -189,11 +391,21 @@ class MainActivity : FragmentActivity() {
                 val isAppLocked by authViewModel.isAppLocked.collectAsState()
                 val isFingerprintEnabled by authViewModel.isFingerprintEnabled.collectAsState()
                 val recoverableIntent by authViewModel.recoverableAuthIntent.collectAsState()
+                val recoverablePendingIntent by authViewModel.recoverablePendingIntent.collectAsState()
 
                 LaunchedEffect(recoverableIntent) {
                     recoverableIntent?.let { intent ->
                         authViewModel.clearRecoverableAuthIntent()
                         driveConsentLauncher.launch(intent)
+                    }
+                }
+
+                LaunchedEffect(recoverablePendingIntent) {
+                    recoverablePendingIntent?.let { pendingIntent ->
+                        authViewModel.clearRecoverablePendingIntent()
+                        drivePendingConsentLauncher.launch(
+                            IntentSenderRequest.Builder(pendingIntent.intentSender).build()
+                        )
                     }
                 }
 
@@ -1299,7 +1511,8 @@ fun AuthenticatorApp(
                     }
                 },
                 onConnectManualEmail = { email ->
-                    viewModel.onGoogleAccountConnected(email, email, "Google User")
+                    viewModel.onGoogleAccountConnected(email, email, email.substringBefore("@"))
+                    viewModel.verifyDriveAccessAfterSignIn()
                     Toast.makeText(context, "Connected Google Account: $email", Toast.LENGTH_SHORT).show()
                 }
             )

@@ -142,13 +142,13 @@ fun BackupDialog(
                             Spacer(modifier = Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "Google Drive (Encrypted)",
+                                    text = "Google Drive Cloud Backup",
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
                                 Text(
-                                    text = "Bound to your Google Account + PIN",
+                                    text = "Private Google Drive AppData sync",
                                     style = MaterialTheme.typography.bodySmall,
                                     fontSize = 11.sp,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -160,11 +160,20 @@ fun BackupDialog(
 
                         if (!isDriveConnected) {
                             Text(
-                                text = "Securely backup your vault to your private Google Drive AppData folder. The backup file is encrypted with AES-256-GCM and can only be decrypted on devices signed in to the same Google Account and entering your Master PIN.",
+                                text = "Back up your passwords and 2FA codes to your private Google Drive AppData folder so you can sign in and restore effortlessly on any device.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 lineHeight = 17.sp
                             )
+                            if (!driveSyncMessage.isNullOrBlank()) {
+                                Spacer(modifier = Modifier.height(10.dp))
+                                Text(
+                                    text = driveSyncMessage,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.error,
+                                    lineHeight = 16.sp
+                                )
+                            }
                             Spacer(modifier = Modifier.height(14.dp))
 
                             var showManualEmailInput by remember { mutableStateOf(false) }
@@ -175,26 +184,41 @@ fun BackupDialog(
                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     onConnectGoogleDrive()
                                 },
+                                enabled = !isDriveSyncing,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(46.dp),
-                                shape = RoundedCornerShape(23.dp),
+                                    .height(48.dp),
+                                shape = RoundedCornerShape(24.dp),
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = M3CodeBlue,
                                     contentColor = Color(0xFF0F172A)
                                 )
                             ) {
-                                Icon(
-                                    imageVector = AppIcons.CloudSync,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = "Connect Google Drive",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.Bold
-                                )
+                                if (isDriveSyncing) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(18.dp),
+                                        strokeWidth = 2.dp,
+                                        color = Color(0xFF0F172A)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = "Connecting...",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = AppIcons.CloudSync,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = "Connect Google Drive",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
                             }
 
                             if (!showManualEmailInput) {

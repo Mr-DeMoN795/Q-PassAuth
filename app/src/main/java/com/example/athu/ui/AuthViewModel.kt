@@ -94,14 +94,24 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
     private val _driveSyncMessage = MutableStateFlow<String?>(drivePrefs.lastSyncStatusMessage)
     val driveSyncMessage: StateFlow<String?> = _driveSyncMessage.asStateFlow()
 
+    private val _driveStatusIsError = MutableStateFlow(false)
+    val driveStatusIsError: StateFlow<Boolean> = _driveStatusIsError.asStateFlow()
+
     private val _recoverableAuthIntent = MutableStateFlow<android.content.Intent?>(null)
     val recoverableAuthIntent: StateFlow<android.content.Intent?> = _recoverableAuthIntent.asStateFlow()
+
+    private val _recoverablePendingIntent = MutableStateFlow<android.app.PendingIntent?>(null)
+    val recoverablePendingIntent: StateFlow<android.app.PendingIntent?> = _recoverablePendingIntent.asStateFlow()
 
     enum class PendingDriveAction { NONE, BACKUP, RESTORE }
     var pendingDriveAction: PendingDriveAction = PendingDriveAction.NONE
 
     fun clearRecoverableAuthIntent() {
         _recoverableAuthIntent.value = null
+    }
+
+    fun clearRecoverablePendingIntent() {
+        _recoverablePendingIntent.value = null
     }
 
     // TOTP Accounts
@@ -172,7 +182,10 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
     init {
         loadData()
         startTimer()
-        if (_isLockScreenEnabled.value && _lockPin.value.isNotEmpty()) {
+        if (_isLockScreenEnabled.value && _lockPin.value.isEmpty()) {
+            _isLockScreenEnabled.value = false
+            prefs.edit().putBoolean("lock_screen_enabled", false).apply()
+        } else if (_isLockScreenEnabled.value && _lockPin.value.isNotEmpty()) {
             _isAppLocked.value = true
         }
     }
@@ -284,12 +297,11 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
     // Security & App Lock
     fun setLockPin(pin: String) {
         _lockPin.value = pin
-        prefs.edit().putString("lock_pin", pin).apply()
+        prefs.edit()
+            .putString("lock_pin", pin)
+            .putBoolean("lock_screen_enabled", _isLockScreenEnabled.value)
+            .apply()
         _showPinSetupDialog.value = false
-        // Keep Google Drive backup in sync with updated Master PIN
-        if (_isDriveConnected.value && (_totpAccounts.value.isNotEmpty() || _passwords.value.isNotEmpty())) {
-            backupToDriveNow { _, _ -> }
-        }
     }
 
     fun verifyPin(enteredPin: String): Boolean {
@@ -307,10 +319,12 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun toggleLockScreen(enabled: Boolean) {
-        _isLockScreenEnabled.value = enabled
-        prefs.edit().putBoolean("lock_screen_enabled", enabled).apply()
         if (enabled && _lockPin.value.isEmpty()) {
+            _isLockScreenEnabled.value = true
             _showPinSetupDialog.value = true
+        } else {
+            _isLockScreenEnabled.value = enabled
+            prefs.edit().putBoolean("lock_screen_enabled", enabled).apply()
         }
     }
 
@@ -330,6 +344,10 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
 
     fun hidePinSetup() {
         _showPinSetupDialog.value = false
+        if (_lockPin.value.isEmpty() && _isLockScreenEnabled.value) {
+            _isLockScreenEnabled.value = false
+            prefs.edit().putBoolean("lock_screen_enabled", false).apply()
+        }
     }
 
     fun onAppPaused() {
@@ -488,29 +506,94 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
         return fileManager.openFileIntent("*/*")
     }
 
+    fun setAuthInProgress(active: Boolean, message: String? = null) {
+        _isDriveSyncing.value = active
+        if (active) {
+            _driveStatusIsError.value = false
+        }
+        if (message != null) {
+            _driveSyncMessage.value = message
+        }
+    }
+
     fun onGoogleAccountConnected(email: String, accountId: String, displayName: String?, photoUrl: String? = null) {
+        val cleanEmail = email.trim()
         drivePrefs.isDriveBackupEnabled = true
-        drivePrefs.connectedEmail = email
-        drivePrefs.connectedAccountId = accountId
+        drivePrefs.connectedEmail = cleanEmail
+        drivePrefs.connectedAccountId = accountId.trim().ifBlank { cleanEmail }
         drivePrefs.connectedDisplayName = displayName
         drivePrefs.connectedPhotoUrl = photoUrl
+        _isDriveSyncing.value = false
         _isDriveConnected.value = true
-        _connectedDriveEmail.value = email
+        _connectedDriveEmail.value = cleanEmail
         _connectedDriveDisplayName.value = displayName
         _connectedDrivePhotoUrl.value = photoUrl
-        _driveSyncMessage.value = "Connected as $email"
+        _driveStatusIsError.value = false
+        val msg = "Connected as $cleanEmail"
+        drivePrefs.lastSyncStatusMessage = msg
+        _driveSyncMessage.value = msg
         DriveBackupWorker.schedule(getApplication(), drivePrefs.backupFrequency)
     }
 
+    /**
+     * Checks Drive access silently without launching another popup loop right after sign-in.
+     * If permission hasn't been granted yet, Backup Now / Restore will request it once when tapped.
+     */
+    fun verifyDriveAccessAfterSignIn() {
+        val email = drivePrefs.connectedEmail ?: return
+        pendingDriveAction = PendingDriveAction.NONE
+        viewModelScope.launch(Dispatchers.IO) {
+            val token = GoogleDriveClient.trySilentAccessToken(getApplication(), email)
+            if (!token.isNullOrBlank()) {
+                val msg = "Google Drive connected & authorized"
+                drivePrefs.lastSyncStatusMessage = msg
+                _driveStatusIsError.value = false
+                _driveSyncMessage.value = msg
+            } else {
+                val msg = "Linked $email — tap Backup Now or Restore to grant Drive access"
+                drivePrefs.lastSyncStatusMessage = msg
+                _driveStatusIsError.value = false
+                _driveSyncMessage.value = msg
+            }
+        }
+    }
+
+    fun onDriveConsentGranted() {
+        _isDriveSyncing.value = false
+        _driveStatusIsError.value = false
+        val msg = "Google Drive authorized & ready"
+        drivePrefs.lastSyncStatusMessage = msg
+        _driveSyncMessage.value = msg
+    }
+
+    fun onDriveConsentDenied(reason: String? = null) {
+        _isDriveSyncing.value = false
+        pendingDriveAction = PendingDriveAction.NONE
+        _driveStatusIsError.value = true
+        _driveSyncMessage.value = reason ?: "Google Drive permission was cancelled."
+    }
+
+    fun setDriveErrorMessage(message: String) {
+        _isDriveSyncing.value = false
+        pendingDriveAction = PendingDriveAction.NONE
+        _driveStatusIsError.value = true
+        _driveSyncMessage.value = message
+    }
+
     fun disconnectGoogleDrive() {
+        val prevEmail = drivePrefs.connectedEmail
         drivePrefs.clear()
         _isDriveConnected.value = false
         _connectedDriveEmail.value = null
         _connectedDriveDisplayName.value = null
         _connectedDrivePhotoUrl.value = null
         _lastDriveBackupTime.value = 0L
+        _driveStatusIsError.value = false
         _driveSyncMessage.value = "Google Drive disconnected"
         DriveBackupWorker.schedule(getApplication(), DriveBackupFrequency.OFF)
+        viewModelScope.launch(Dispatchers.IO) {
+            GoogleDriveClient.invalidateToken(getApplication(), prevEmail, null)
+        }
     }
 
     fun setDriveBackupFrequency(freq: DriveBackupFrequency) {
@@ -521,13 +604,10 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
 
     fun backupToDriveNow(onResult: (Boolean, String) -> Unit) {
         val email = drivePrefs.connectedEmail
-        val accountId = drivePrefs.connectedAccountId
-        if (email.isNullOrBlank() || accountId.isNullOrBlank()) {
-            onResult(false, "No Google Account connected.")
+        if (email.isNullOrBlank()) {
+            onResult(false, "Please sign in with a Google Account first.")
             return
         }
-
-        val pin = _lockPin.value.ifBlank { "0000" }
 
         val accountsToSave = _totpAccounts.value
         val passwordsToSave = _passwords.value
@@ -537,183 +617,228 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
 
         viewModelScope.launch(Dispatchers.IO) {
             _isDriveSyncing.value = true
-            _driveSyncMessage.value = "Encrypting $totalCount vault items..."
+            _driveStatusIsError.value = false
+            _driveSyncMessage.value = "Preparing $totalCount vault items..."
             try {
-                val candidateId = email.lowercase().trim()
                 val jsonPayload = UniversalBackupHandler.exportToJson(accountsToSave, passwordsToSave)
-                val encryptedBytes = DriveCryptoManager.encryptPayload(jsonPayload, candidateId, pin)
+                val jsonBytes = jsonPayload.toByteArray(Charsets.UTF_8)
 
                 val tokenResult = GoogleDriveClient.getAccessToken(getApplication(), email)
                 if (tokenResult.isFailure) {
-                    val ex = tokenResult.exceptionOrNull()
-                    if (ex is com.google.android.gms.auth.UserRecoverableAuthException) {
-                        _recoverableAuthIntent.value = ex.intent
-                        _driveSyncMessage.value = "Waiting for Google Drive permission..."
-                        _isDriveSyncing.value = false
-                        onResult(false, "Please grant Google Drive access permission.")
+                    handleTokenFailure(tokenResult.exceptionOrNull(), onResult)
+                    return@launch
+                }
+                var token = tokenResult.getOrThrow()
+
+                _driveSyncMessage.value = "Checking Google Drive..."
+                var findResult = GoogleDriveClient.findBackupFile(token)
+                if (findResult.isUnauthorizedError()) {
+                    GoogleDriveClient.invalidateToken(getApplication(), email, token)
+                    val retryRes = GoogleDriveClient.getAccessToken(getApplication(), email)
+                    if (retryRes.isFailure) {
+                        handleTokenFailure(retryRes.exceptionOrNull(), onResult)
                         return@launch
                     }
-                    val err = ex?.message ?: "Authorization failed"
-                    _driveSyncMessage.value = "Auth failed: $err"
+                    token = retryRes.getOrThrow()
+                    findResult = GoogleDriveClient.findBackupFile(token)
+                }
+
+                if (findResult.isFailure) {
+                    val err = findResult.exceptionOrNull()?.message ?: "Unable to reach Google Drive"
+                    _driveStatusIsError.value = true
+                    _driveSyncMessage.value = err
                     _isDriveSyncing.value = false
-                    onResult(false, "Google Drive authorization failed: $err. Please ensure Google Drive access is allowed.")
+                    onResult(false, "Google Drive error: $err")
                     return@launch
                 }
-                val token = tokenResult.getOrThrow()
 
-                val existingFile = GoogleDriveClient.findBackupFile(token).getOrNull()
+                val existingFile = findResult.getOrNull()
 
-                // SAFETY: If the vault is empty locally and an existing backup is already in Google Drive,
-                // do NOT overwrite the cloud backup with an empty vault!
+                // SAFETY: Do not overwrite a non-empty cloud backup with an empty local vault
                 if (totalCount == 0 && existingFile != null && existingFile.sizeBytes > 50) {
-                    _driveSyncMessage.value = "Preserved existing backup"
+                    _driveStatusIsError.value = false
+                    _driveSyncMessage.value = "Existing cloud backup preserved"
                     _isDriveSyncing.value = false
-                    onResult(true, "A backup already exists on your Google Drive. To protect your data, an empty vault will not overwrite it. Tap 'Restore' to load your saved passwords!")
+                    onResult(true, "A backup already exists on your Google Drive. An empty vault will not overwrite it. Tap 'Restore' to load your saved data!")
                     return@launch
                 }
 
-                val uploadResult = GoogleDriveClient.uploadBackup(token, encryptedBytes, existingFile?.id)
+                _driveSyncMessage.value = "Uploading backup to Google Drive..."
+                val targetFileId = if (existingFile?.name == GoogleDriveClient.BACKUP_FILENAME) existingFile.id else null
+                var uploadResult = GoogleDriveClient.uploadBackup(token, jsonBytes, targetFileId)
+                if (uploadResult.isUnauthorizedError()) {
+                    GoogleDriveClient.invalidateToken(getApplication(), email, token)
+                    val retryRes = GoogleDriveClient.getAccessToken(getApplication(), email)
+                    if (retryRes.isSuccess) {
+                        token = retryRes.getOrThrow()
+                        uploadResult = GoogleDriveClient.uploadBackup(token, jsonBytes, targetFileId)
+                    }
+                }
 
                 if (uploadResult.isSuccess) {
+                    if (existingFile != null && existingFile.name == GoogleDriveClient.LEGACY_BACKUP_FILENAME) {
+                        GoogleDriveClient.deleteFile(token, existingFile.id)
+                    }
                     val now = System.currentTimeMillis()
                     drivePrefs.lastBackupTimeMillis = now
                     _lastDriveBackupTime.value = now
                     val status = if (totalCount == 0) {
-                        "Vault backed up (0 items)"
+                        "Backed up (0 items)"
                     } else {
-                        "Saved ${passwordsToSave.size} passwords, ${accountsToSave.size} 2FA"
+                        "Backed up ${passwordsToSave.size} passwords, ${accountsToSave.size} 2FA"
                     }
                     drivePrefs.lastSyncStatusMessage = status
+                    _driveStatusIsError.value = false
                     _driveSyncMessage.value = status
                     _isDriveSyncing.value = false
+                    pendingDriveAction = PendingDriveAction.NONE
                     val userMsg = if (totalCount == 0) {
-                        "Vault backed up to Google Drive (Vault currently has 0 items. Add passwords or 2FA codes with '+' first, then tap Backup Now!)"
+                        "Vault backed up to Google Drive (Vault currently has 0 items)."
                     } else {
-                        "Encrypted vault saved to Google Drive (${passwordsToSave.size} passwords, ${accountsToSave.size} TOTP accounts)!"
+                        "Backed up ${passwordsToSave.size} passwords and ${accountsToSave.size} 2FA codes to Google Drive!"
                     }
                     onResult(true, userMsg)
                 } else {
                     val err = uploadResult.exceptionOrNull()?.message ?: "Upload failed"
+                    _driveStatusIsError.value = true
                     _driveSyncMessage.value = "Upload error: $err"
                     _isDriveSyncing.value = false
                     onResult(false, "Upload to Google Drive failed: $err")
                 }
             } catch (e: Exception) {
-                _driveSyncMessage.value = "Error: ${e.message}"
+                _driveStatusIsError.value = true
+                _driveSyncMessage.value = "Backup error: ${e.message}"
                 _isDriveSyncing.value = false
                 onResult(false, "Backup error: ${e.message}")
             }
         }
     }
 
-    fun getEncryptedVaultBytes(): ByteArray? {
-        val accountId = drivePrefs.connectedAccountId ?: drivePrefs.connectedEmail ?: return null
-        val pin = _lockPin.value.ifBlank { "0000" }
-        val jsonPayload = UniversalBackupHandler.exportToJson(_totpAccounts.value, _passwords.value)
-        return DriveCryptoManager.encryptPayload(jsonPayload, accountId, pin)
-    }
-
-    fun restoreFromEncryptedBytes(bytes: ByteArray, onResult: (Boolean, String, Int, Int) -> Unit) {
-        val accountId = drivePrefs.connectedAccountId ?: drivePrefs.connectedEmail
-        if (accountId.isNullOrBlank()) {
-            onResult(false, "Please link your Google Account first so we can verify the encryption key.", 0, 0)
-            return
-        }
-        val pin = _lockPin.value.ifBlank { "0000" }
-        val decryptResult = DriveCryptoManager.decryptPayload(bytes, accountId, pin)
-        if (decryptResult.isFailure) {
-            val err = decryptResult.exceptionOrNull()?.message ?: "Decryption failed"
-            onResult(false, err, 0, 0)
-            return
-        }
-        val decryptedJson = decryptResult.getOrThrow()
-        val backupData = UniversalBackupHandler.importAny(decryptedJson)
-        val importedAccounts = backupData?.totpAccounts ?: emptyList()
-        val importedPasswords = backupData?.passwords ?: emptyList()
-
-        mergeAndSaveData(importedAccounts, importedPasswords)
-
-        val status = "Restored ${importedPasswords.size} passwords & ${importedAccounts.size} TOTP accounts"
-        drivePrefs.lastSyncStatusMessage = status
-        _driveSyncMessage.value = status
-        onResult(true, "Successfully restored and decrypted from Google Drive!", importedPasswords.size, importedAccounts.size)
-    }
-
     fun restoreFromDriveNow(onResult: (Boolean, String, Int, Int) -> Unit) {
         val email = drivePrefs.connectedEmail
-        val accountId = drivePrefs.connectedAccountId
-        if (email.isNullOrBlank() || accountId.isNullOrBlank()) {
-            onResult(false, "No Google Account connected.", 0, 0)
+        val accountId = drivePrefs.connectedAccountId ?: email
+        if (email.isNullOrBlank()) {
+            onResult(false, "Please sign in with a Google Account first.", 0, 0)
             return
         }
-
-        val pin = _lockPin.value.ifBlank { "0000" }
 
         pendingDriveAction = PendingDriveAction.RESTORE
 
         viewModelScope.launch(Dispatchers.IO) {
             _isDriveSyncing.value = true
-            _driveSyncMessage.value = "Downloading from Drive..."
+            _driveStatusIsError.value = false
+            _driveSyncMessage.value = "Connecting to Google Drive..."
             try {
                 val tokenResult = GoogleDriveClient.getAccessToken(getApplication(), email)
                 if (tokenResult.isFailure) {
-                    val ex = tokenResult.exceptionOrNull()
-                    if (ex is com.google.android.gms.auth.UserRecoverableAuthException) {
-                        _recoverableAuthIntent.value = ex.intent
-                        _driveSyncMessage.value = "Waiting for Google Drive permission..."
-                        _isDriveSyncing.value = false
-                        onResult(false, "Please grant Google Drive access permission.", 0, 0)
-                        return@launch
+                    handleTokenFailure(tokenResult.exceptionOrNull()) { ok, msg ->
+                        onResult(ok, msg, 0, 0)
                     }
-                    val err = ex?.message ?: "Authorization failed"
-                    _driveSyncMessage.value = "Auth failed: $err"
-                    _isDriveSyncing.value = false
-                    onResult(false, "Authorization failed: $err", 0, 0)
                     return@launch
                 }
-                val token = tokenResult.getOrThrow()
+                var token = tokenResult.getOrThrow()
 
-                val file = GoogleDriveClient.findBackupFile(token).getOrNull()
-                if (file == null) {
-                    _driveSyncMessage.value = "No backup file found"
+                _driveSyncMessage.value = "Looking for backup..."
+                var findResult = GoogleDriveClient.findBackupFile(token)
+                if (findResult.isUnauthorizedError()) {
+                    GoogleDriveClient.invalidateToken(getApplication(), email, token)
+                    val retryRes = GoogleDriveClient.getAccessToken(getApplication(), email)
+                    if (retryRes.isFailure) {
+                        handleTokenFailure(retryRes.exceptionOrNull()) { ok, msg ->
+                            onResult(ok, msg, 0, 0)
+                        }
+                        return@launch
+                    }
+                    token = retryRes.getOrThrow()
+                    findResult = GoogleDriveClient.findBackupFile(token)
+                }
+
+                if (findResult.isFailure) {
+                    val err = findResult.exceptionOrNull()?.message ?: "Drive query failed"
+                    _driveStatusIsError.value = true
+                    _driveSyncMessage.value = err
                     _isDriveSyncing.value = false
+                    onResult(false, "Google Drive error: $err", 0, 0)
+                    return@launch
+                }
+
+                val file = findResult.getOrNull()
+                if (file == null) {
+                    _driveStatusIsError.value = false
+                    _driveSyncMessage.value = "No backup file found in Drive"
+                    _isDriveSyncing.value = false
+                    pendingDriveAction = PendingDriveAction.NONE
                     onResult(false, "No backup found in Google Drive AppData.", 0, 0)
                     return@launch
                 }
 
-                _driveSyncMessage.value = "Decrypting vault..."
+                _driveSyncMessage.value = "Downloading backup..."
                 val downloadResult = GoogleDriveClient.downloadBackup(token, file.id)
                 if (downloadResult.isFailure) {
                     val err = downloadResult.exceptionOrNull()?.message ?: "Download failed"
+                    _driveStatusIsError.value = true
                     _driveSyncMessage.value = "Download error: $err"
                     _isDriveSyncing.value = false
                     onResult(false, "Download failed: $err", 0, 0)
                     return@launch
                 }
-                val encryptedBytes = downloadResult.getOrThrow()
-                pendingBackupBytesForRestore = encryptedBytes
+                val downloadedBytes = downloadResult.getOrThrow()
 
-                // First check if downloaded payload is plain text JSON or CSV (e.g. unencrypted upload or local export)
-                val plainTextAttempt = try { String(encryptedBytes, Charsets.UTF_8) } catch (_: Exception) { "" }
-                if (plainTextAttempt.startsWith("{") || plainTextAttempt.startsWith("[") || plainTextAttempt.contains("title,url,username")) {
-                    val plainBackup = UniversalBackupHandler.importAny(plainTextAttempt)
-                    if (plainBackup != null && (plainBackup.totpAccounts.isNotEmpty() || plainBackup.passwords.isNotEmpty())) {
-                        mergeAndSaveData(plainBackup.totpAccounts, plainBackup.passwords)
-                        val status = "Restored ${plainBackup.passwords.size} passwords & ${plainBackup.totpAccounts.size} TOTP accounts"
+                // 1. Standard unlocked JSON / CSV backup
+                val isLegacyLockedFile = downloadedBytes.size >= 4 &&
+                    String(downloadedBytes.copyOfRange(0, 4), Charsets.US_ASCII) == "QENC"
+
+                if (!isLegacyLockedFile) {
+                    val plainText = try { String(downloadedBytes, Charsets.UTF_8) } catch (_: Exception) { "" }
+                    val backupData = UniversalBackupHandler.importAny(plainText)
+                    val importedAccounts = backupData?.totpAccounts ?: emptyList()
+                    val importedPasswords = backupData?.passwords ?: emptyList()
+                    val totalCount = importedAccounts.size + importedPasswords.size
+
+                    if (totalCount == 0 && plainText.contains("totpAccounts") && plainText.contains("passwords")) {
+                        val status = "Drive backup is empty (0 items)"
                         drivePrefs.lastSyncStatusMessage = status
+                        _driveStatusIsError.value = false
                         _driveSyncMessage.value = status
                         _isDriveSyncing.value = false
                         pendingBackupBytesForRestore = null
-                        onResult(true, "Successfully restored ${plainBackup.passwords.size} passwords & ${plainBackup.totpAccounts.size} TOTP accounts!", plainBackup.passwords.size, plainBackup.totpAccounts.size)
+                        pendingDriveAction = PendingDriveAction.NONE
+                        onResult(true, "Backup downloaded, but it contains 0 items.", 0, 0)
+                        return@launch
+                    }
+
+                    if (totalCount > 0) {
+                        mergeAndSaveData(importedAccounts, importedPasswords)
+                        pendingBackupBytesForRestore = null
+                        pendingDriveAction = PendingDriveAction.NONE
+                        val status = "Restored ${importedPasswords.size} passwords & ${importedAccounts.size} 2FA"
+                        drivePrefs.lastSyncStatusMessage = status
+                        _driveStatusIsError.value = false
+                        _driveSyncMessage.value = status
+                        _isDriveSyncing.value = false
+                        onResult(
+                            true,
+                            "Restored ${importedPasswords.size} passwords and ${importedAccounts.size} TOTP accounts from Google Drive!",
+                            importedPasswords.size,
+                            importedAccounts.size
+                        )
+                        return@launch
+                    } else {
+                        _driveStatusIsError.value = true
+                        _driveSyncMessage.value = "Unrecognized backup format"
+                        _isDriveSyncing.value = false
+                        onResult(false, "Backup file could not be parsed.", 0, 0)
                         return@launch
                     }
                 }
 
+                // 2. Legacy encrypted file recovery fallback (only for older vault_backup.enc files)
+                pendingBackupBytesForRestore = downloadedBytes
                 val candidateIds = listOfNotNull(
                     email,
                     accountId,
                     email.lowercase().trim(),
-                    accountId.lowercase().trim(),
+                    accountId?.lowercase()?.trim(),
                     email.substringBefore("@").lowercase().trim()
                 ).filter { it.isNotBlank() }.distinct()
 
@@ -722,14 +847,14 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
                     "0000"
                 ).distinct()
 
-                val decryptResult = DriveCryptoManager.decryptPayloadMulti(encryptedBytes, candidateIds, candidatePins)
+                val decryptResult = DriveCryptoManager.decryptPayloadMulti(downloadedBytes, candidateIds, candidatePins)
                 if (decryptResult.isFailure) {
-                    // Decryption failed with current app PIN -> open PIN prompt dialog
                     _restorePinErrorMessage.value = null
                     _showRestorePinDialog.value = true
-                    _driveSyncMessage.value = "PIN/Password needed to decrypt"
+                    _driveStatusIsError.value = false
+                    _driveSyncMessage.value = "Legacy backup requires old PIN"
                     _isDriveSyncing.value = false
-                    onResult(false, "This backup was encrypted with a Master PIN or password. Enter your PIN to decrypt and restore.", 0, 0)
+                    onResult(false, "Legacy encrypted backup detected. Enter its PIN to unlock and restore.", 0, 0)
                     return@launch
                 }
 
@@ -742,25 +867,62 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
                 if (totalCount == 0) {
                     val status = "Drive backup is empty (0 items found)"
                     drivePrefs.lastSyncStatusMessage = status
+                    _driveStatusIsError.value = false
                     _driveSyncMessage.value = status
                     _isDriveSyncing.value = false
                     pendingBackupBytesForRestore = null
-                    onResult(true, "Cloud backup was decrypted, but contains 0 items. Please add your passwords or 2FA codes first, then tap 'Backup Now'!", 0, 0)
+                    pendingDriveAction = PendingDriveAction.NONE
+                    onResult(true, "Cloud backup contains 0 items.", 0, 0)
                     return@launch
                 }
 
                 mergeAndSaveData(importedAccounts, importedPasswords)
                 pendingBackupBytesForRestore = null
+                pendingDriveAction = PendingDriveAction.NONE
 
-                val status = "Restored ${importedPasswords.size} passwords & ${importedAccounts.size} TOTP accounts"
+                val status = "Restored ${importedPasswords.size} passwords & ${importedAccounts.size} 2FA"
                 drivePrefs.lastSyncStatusMessage = status
+                _driveStatusIsError.value = false
                 _driveSyncMessage.value = status
                 _isDriveSyncing.value = false
                 onResult(true, "Successfully restored ${importedPasswords.size} passwords and ${importedAccounts.size} TOTP accounts!", importedPasswords.size, importedAccounts.size)
             } catch (e: Exception) {
+                _driveStatusIsError.value = true
                 _driveSyncMessage.value = "Restore error: ${e.message}"
                 _isDriveSyncing.value = false
                 onResult(false, "Restore failed: ${e.message}", 0, 0)
+            }
+        }
+    }
+
+    private fun <T> Result<T>.isUnauthorizedError(): Boolean {
+        val ex = exceptionOrNull()
+        return ex is GoogleDriveClient.DriveHttpException && ex.statusCode == 401
+    }
+
+    private fun handleTokenFailure(ex: Throwable?, onResult: (Boolean, String) -> Unit) {
+        when (ex) {
+            is com.google.android.gms.auth.UserRecoverableAuthException -> {
+                _recoverableAuthIntent.value = ex.intent
+                _driveStatusIsError.value = false
+                _driveSyncMessage.value = "Waiting for Google Drive permission..."
+                _isDriveSyncing.value = false
+                onResult(false, "Please grant Google Drive access permission.")
+            }
+            is GoogleDriveClient.PendingIntentAuthException -> {
+                _recoverablePendingIntent.value = ex.pendingIntent
+                _driveStatusIsError.value = false
+                _driveSyncMessage.value = "Waiting for Google Drive permission..."
+                _isDriveSyncing.value = false
+                onResult(false, "Please grant Google Drive access permission.")
+            }
+            else -> {
+                val info = GoogleDriveClient.formatAuthException(getApplication(), ex)
+                pendingDriveAction = PendingDriveAction.NONE
+                _driveStatusIsError.value = true
+                _driveSyncMessage.value = info.userMessage
+                _isDriveSyncing.value = false
+                onResult(false, info.userMessage)
             }
         }
     }
@@ -777,7 +939,7 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
 
         viewModelScope.launch(Dispatchers.IO) {
             _isDriveSyncing.value = true
-            _driveSyncMessage.value = "Decrypting with provided PIN..."
+            _driveSyncMessage.value = "Unlocking legacy backup..."
 
             val candidateIds = listOfNotNull(
                 email,
@@ -796,7 +958,8 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
             val decryptResult = DriveCryptoManager.decryptPayloadMulti(bytes, candidateIds, candidatePins)
             if (decryptResult.isFailure) {
                 withContext(Dispatchers.Main) {
-                    _restorePinErrorMessage.value = "Incorrect PIN or password for this backup. Please try again."
+                    _restorePinErrorMessage.value = "Incorrect PIN or password for this legacy backup. Please try again."
+                    _driveStatusIsError.value = true
                     _isDriveSyncing.value = false
                     _driveSyncMessage.value = "Incorrect PIN"
                     onResult(false, "Incorrect PIN or password. Please check and try again.", 0, 0)
@@ -811,26 +974,19 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
 
             mergeAndSaveData(importedAccounts, importedPasswords)
 
-            // If app had no PIN set (fresh reinstall), set the entered PIN as the app PIN!
-            if (_lockPin.value.isBlank()) {
-                _lockPin.value = enteredPin.trim()
-                prefs.edit().putString("lock_pin", enteredPin.trim()).apply()
-            } else if (_lockPin.value != enteredPin.trim()) {
-                // If app already had a new PIN set, keep local PIN and update cloud backup so they match!
-                backupToDriveNow { _, _ -> }
-            }
-
             _showRestorePinDialog.value = false
             _restorePinErrorMessage.value = null
             pendingBackupBytesForRestore = null
+            pendingDriveAction = PendingDriveAction.NONE
 
-            val status = "Restored ${importedPasswords.size} passwords & ${importedAccounts.size} TOTP accounts"
+            val status = "Restored ${importedPasswords.size} passwords & ${importedAccounts.size} 2FA"
             drivePrefs.lastSyncStatusMessage = status
+            _driveStatusIsError.value = false
             _driveSyncMessage.value = status
             _isDriveSyncing.value = false
 
             withContext(Dispatchers.Main) {
-                onResult(true, "Successfully unlocked and restored your vault!", importedPasswords.size, importedAccounts.size)
+                onResult(true, "Successfully restored your vault!", importedPasswords.size, importedAccounts.size)
             }
         }
     }

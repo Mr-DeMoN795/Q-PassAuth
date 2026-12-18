@@ -44,6 +44,7 @@ import coil.request.ImageRequest
 import com.example.athu.ui.AuthViewModel
 import com.example.athu.ui.theme.*
 import com.example.athu.util.DriveBackupFrequency
+import com.example.athu.util.GoogleDriveClient
 import java.text.SimpleDateFormat
 import java.util.*
 
@@ -82,6 +83,9 @@ fun SettingsScreen(
     val driveBackupFrequency by viewModel.driveBackupFrequency.collectAsState()
     val isDriveSyncing by viewModel.isDriveSyncing.collectAsState()
     val driveSyncMessage by viewModel.driveSyncMessage.collectAsState()
+    val driveStatusIsError by viewModel.driveStatusIsError.collectAsState()
+    val vaultPasswords by viewModel.passwords.collectAsState()
+    val vaultTotpAccounts by viewModel.totpAccounts.collectAsState()
 
     var showManualEmailDialog by remember { mutableStateOf(false) }
     var manualEmailInput by remember { mutableStateOf("") }
@@ -152,16 +156,15 @@ fun SettingsScreen(
                 contentPadding = PaddingValues(top = 8.dp, bottom = 48.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                // SECTION 1: GOOGLE PROFILE & CLOUD BACKUP
+                // SECTION 1: GOOGLE ACCOUNT & CLOUD BACKUP
                 item {
                     SettingsCard(title = "Google Account & Cloud Backup", icon = AppIcons.CloudSync) {
                         if (isDriveConnected && !connectedDriveEmail.isNullOrBlank()) {
-                            // Connected Google Profile Card
+                            // Connected Google Profile Header
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                // Google Profile Picture Avatar with subtle Google emblem badge
                                 Box(
                                     modifier = Modifier.size(54.dp),
                                     contentAlignment = Alignment.Center
@@ -176,7 +179,7 @@ fun SettingsScreen(
                                             modifier = Modifier
                                                 .size(52.dp)
                                                 .clip(CircleShape)
-                                                .border(1.dp, Color(0x35FFFFFF), CircleShape),
+                                                .border(1.5.dp, Color(0x45FFFFFF), CircleShape),
                                             contentScale = ContentScale.Crop
                                         )
                                     } else {
@@ -202,7 +205,6 @@ fun SettingsScreen(
                                         }
                                     }
 
-                                    // Subtle Google 'G' emblem badge
                                     Box(
                                         modifier = Modifier
                                             .size(20.dp)
@@ -217,7 +219,6 @@ fun SettingsScreen(
 
                                 Spacer(modifier = Modifier.width(14.dp))
 
-                                // Username / Display Name & Email Address
                                 val displayUserName = connectedDisplayName?.ifBlank { null }
                                     ?: connectedDriveEmail?.substringBefore("@")
                                     ?: "Google User"
@@ -235,18 +236,21 @@ fun SettingsScreen(
                                         fontSize = 13.sp,
                                         color = M3TextSecondary
                                     )
-                                    Spacer(modifier = Modifier.height(2.dp))
+                                    Spacer(modifier = Modifier.height(3.dp))
                                     Row(verticalAlignment = Alignment.CenterVertically) {
                                         Box(
                                             modifier = Modifier
-                                                .size(6.dp)
-                                                .background(M3Success, CircleShape)
+                                                .size(7.dp)
+                                                .background(
+                                                    if (driveStatusIsError) Color(0xFFFFB300) else M3Success,
+                                                    CircleShape
+                                                )
                                         )
-                                        Spacer(modifier = Modifier.width(5.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
                                         Text(
-                                            text = "Google Drive AppData Connected",
+                                            text = "Google Drive AppData",
                                             fontSize = 11.sp,
-                                            color = M3Success,
+                                            color = if (driveStatusIsError) Color(0xFFFFB300) else M3Success,
                                             fontWeight = FontWeight.Medium
                                         )
                                     }
@@ -254,21 +258,27 @@ fun SettingsScreen(
 
                                 TextButton(
                                     onClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         viewModel.disconnectGoogleDrive()
-                                        Toast.makeText(context, "Google Drive disconnected", Toast.LENGTH_SHORT).show()
+                                        Toast.makeText(context, "Signed out of Google Drive", Toast.LENGTH_SHORT).show()
                                     }
                                 ) {
-                                    Text("Disconnect", color = MaterialTheme.colorScheme.error, fontSize = 13.sp)
+                                    Text("Sign Out", color = MaterialTheme.colorScheme.error, fontSize = 13.sp)
                                 }
                             }
 
                             Spacer(modifier = Modifier.height(14.dp))
 
-                            // Sync Status Card
+                            // Sync Status & Local Vault Summary Card
+                            val statusBorderColor = if (driveStatusIsError) {
+                                MaterialTheme.colorScheme.error.copy(alpha = 0.55f)
+                            } else {
+                                Color(0x24FFFFFF)
+                            }
                             Surface(
-                                shape = RoundedCornerShape(12.dp),
+                                shape = RoundedCornerShape(14.dp),
                                 color = Color(0xFF13141E),
-                                border = BorderStroke(1.dp, Color(0x1FFFFFFF)),
+                                border = BorderStroke(1.dp, statusBorderColor),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Column(modifier = Modifier.padding(12.dp)) {
@@ -277,24 +287,33 @@ fun SettingsScreen(
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Text("Sync Status", fontSize = 13.sp, color = M3TextSecondary)
+                                        Text("Cloud Sync Status", fontSize = 13.sp, color = M3TextSecondary)
                                         if (isDriveSyncing) {
                                             Row(verticalAlignment = Alignment.CenterVertically) {
                                                 CircularProgressIndicator(
                                                     modifier = Modifier.size(14.dp),
                                                     strokeWidth = 2.dp,
-                                                    color = CherryRedLight
+                                                    color = themeColors.light
                                                 )
                                                 Spacer(modifier = Modifier.width(6.dp))
-                                                Text("Syncing...", fontSize = 12.sp, color = CherryRedLight)
+                                                Text("Syncing...", fontSize = 12.sp, color = themeColors.light, fontWeight = FontWeight.SemiBold)
                                             }
+                                        } else if (driveStatusIsError) {
+                                            Text("Attention Needed", fontSize = 12.sp, color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.SemiBold)
                                         } else {
-                                            Text("Ready", fontSize = 12.sp, color = M3Success)
+                                            Text("Ready", fontSize = 12.sp, color = M3Success, fontWeight = FontWeight.SemiBold)
                                         }
                                     }
 
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Text(
+                                        text = "Local vault: ${vaultPasswords.size} passwords · ${vaultTotpAccounts.size} 2FA codes",
+                                        fontSize = 12.sp,
+                                        color = Color.White.copy(alpha = 0.8f)
+                                    )
+
                                     if (lastDriveBackupTime > 0) {
-                                        Spacer(modifier = Modifier.height(4.dp))
+                                        Spacer(modifier = Modifier.height(3.dp))
                                         val formattedDate = SimpleDateFormat("MMM d, yyyy · h:mm a", Locale.getDefault())
                                             .format(Date(lastDriveBackupTime))
                                         Text(
@@ -305,11 +324,11 @@ fun SettingsScreen(
                                     }
 
                                     if (!driveSyncMessage.isNullOrBlank()) {
-                                        Spacer(modifier = Modifier.height(2.dp))
+                                        Spacer(modifier = Modifier.height(3.dp))
                                         Text(
                                             text = driveSyncMessage!!,
                                             fontSize = 12.sp,
-                                            color = M3TextSecondary
+                                            color = if (driveStatusIsError) MaterialTheme.colorScheme.error else M3TextSecondary
                                         )
                                     }
                                 }
@@ -317,7 +336,7 @@ fun SettingsScreen(
 
                             Spacer(modifier = Modifier.height(14.dp))
 
-                            // Action Buttons: Backup Now & Restore Now
+                            // Action Buttons: Backup Now & Restore
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -331,14 +350,16 @@ fun SettingsScreen(
                                             }
                                         }
                                     },
-                                    modifier = Modifier.weight(1f),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp),
                                     colors = ButtonDefaults.buttonColors(containerColor = themeColors.primary),
                                     shape = RoundedCornerShape(14.dp),
                                     enabled = !isDriveSyncing
                                 ) {
                                     Icon(AppIcons.FileUpload, null, modifier = Modifier.size(18.dp))
                                     Spacer(modifier = Modifier.width(6.dp))
-                                    Text("Backup Now", fontSize = 13.sp)
+                                    Text("Backup Now", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                                 }
 
                                 OutlinedButton(
@@ -350,15 +371,17 @@ fun SettingsScreen(
                                             }
                                         }
                                     },
-                                    modifier = Modifier.weight(1f),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp),
                                     shape = RoundedCornerShape(14.dp),
-                                    border = BorderStroke(1.dp, Color(0x35FFFFFF)),
+                                    border = BorderStroke(1.dp, Color(0x40FFFFFF)),
                                     colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
                                     enabled = !isDriveSyncing
                                 ) {
                                     Icon(AppIcons.FileDownload, null, modifier = Modifier.size(18.dp))
                                     Spacer(modifier = Modifier.width(6.dp))
-                                    Text("Restore", fontSize = 13.sp)
+                                    Text("Restore", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                                 }
                             }
 
@@ -380,7 +403,7 @@ fun SettingsScreen(
 
                                 Box {
                                     IconButton(onClick = { showFrequencyDropdown = true }) {
-                                        Icon(Icons.Default.ArrowDropDown, null, tint = Color.White)
+                                        Icon(Icons.Default.ArrowDropDown, contentDescription = "Select Frequency", tint = Color.White)
                                     }
                                     DropdownMenu(
                                         expanded = showFrequencyDropdown,
@@ -401,12 +424,66 @@ fun SettingsScreen(
                                 }
                             }
                         } else {
-                            // Not connected state
+                            // Disconnected State
                             Text(
-                                text = "Link your Google account to automatically and safely backup your encrypted vault to Google Drive AppData.",
+                                text = "Sign in with your Google account to back up and restore your passwords & 2FA codes directly to your private Google Drive.",
                                 fontSize = 13.sp,
-                                color = M3TextSecondary
+                                color = M3TextSecondary,
+                                lineHeight = 18.sp
                             )
+
+                            if (driveStatusIsError && !driveSyncMessage.isNullOrBlank()) {
+                                Spacer(modifier = Modifier.height(10.dp))
+                                val sha1 = remember(context) { GoogleDriveClient.getAppSigningSha1(context) }
+                                val isConfigError = driveSyncMessage!!.contains("SHA-1", ignoreCase = true)
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.error.copy(alpha = 0.14f),
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.45f)),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+                                        Text(
+                                            text = driveSyncMessage!!,
+                                            fontSize = 12.sp,
+                                            color = MaterialTheme.colorScheme.error,
+                                            lineHeight = 16.sp
+                                        )
+                                        if (isConfigError && !sha1.isNullOrBlank()) {
+                                            Spacer(modifier = Modifier.height(8.dp))
+                                            OutlinedButton(
+                                                onClick = {
+                                                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                                                    clipboard.setPrimaryClip(
+                                                        android.content.ClipData.newPlainText(
+                                                            "Android OAuth Info",
+                                                            "Package: ${context.packageName}\nSHA-1: $sha1"
+                                                        )
+                                                    )
+                                                    Toast.makeText(context, "Copied package & SHA-1 fingerprint", Toast.LENGTH_SHORT).show()
+                                                },
+                                                modifier = Modifier.height(36.dp),
+                                                shape = RoundedCornerShape(10.dp),
+                                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.5f)),
+                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp)
+                                            ) {
+                                                Icon(
+                                                    AppIcons.ContentCopy,
+                                                    contentDescription = "Copy Package and SHA-1",
+                                                    tint = MaterialTheme.colorScheme.error,
+                                                    modifier = Modifier.size(14.dp)
+                                                )
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Text(
+                                                    "Copy Package & SHA-1",
+                                                    fontSize = 11.sp,
+                                                    color = MaterialTheme.colorScheme.error
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
 
                             Spacer(modifier = Modifier.height(14.dp))
 
@@ -415,20 +492,34 @@ fun SettingsScreen(
                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     onConnectGoogleDrive()
                                 },
-                                modifier = Modifier.fillMaxWidth(),
+                                enabled = !isDriveSyncing,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp),
                                 colors = ButtonDefaults.buttonColors(containerColor = themeColors.primary),
                                 shape = RoundedCornerShape(14.dp)
                             ) {
-                                Icon(AppIcons.CloudSync, null, modifier = Modifier.size(18.dp))
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text("Sign In with Google", fontWeight = FontWeight.Bold)
+                                if (isDriveSyncing) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(18.dp),
+                                        strokeWidth = 2.dp,
+                                        color = Color.White
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text("Connecting...", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                } else {
+                                    Icon(AppIcons.CloudSync, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text("Sign In with Google", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                }
                             }
 
-                            Spacer(modifier = Modifier.height(8.dp))
+                            Spacer(modifier = Modifier.height(6.dp))
 
                             TextButton(
                                 onClick = { showManualEmailDialog = true },
-                                modifier = Modifier.fillMaxWidth()
+                                modifier = Modifier.fillMaxWidth(),
+                                enabled = !isDriveSyncing
                             ) {
                                 Text("Or connect manually with email", fontSize = 12.sp, color = M3TextSecondary)
                             }
@@ -611,7 +702,7 @@ fun SettingsScreen(
                                         viewModel.setLockTimeout(nextTimeout)
                                     }
                                 ) {
-                                    Text(timeoutText, color = CherryRedLight, fontSize = 13.sp)
+                                    Text(timeoutText, color = themeColors.light, fontSize = 13.sp)
                                 }
                             }
                         }
@@ -726,9 +817,11 @@ fun SettingsScreen(
                 confirmButton = {
                     Button(
                         onClick = {
-                            if (manualEmailInput.isNotBlank() && manualEmailInput.contains("@")) {
-                                viewModel.onGoogleAccountConnected(manualEmailInput.trim(), manualEmailInput.trim(), "Google User")
-                                Toast.makeText(context, "Connected: ${manualEmailInput.trim()}", Toast.LENGTH_SHORT).show()
+                            val trimmed = manualEmailInput.trim()
+                            if (trimmed.isNotBlank() && trimmed.contains("@")) {
+                                viewModel.onGoogleAccountConnected(trimmed, trimmed, trimmed.substringBefore("@"))
+                                viewModel.verifyDriveAccessAfterSignIn()
+                                Toast.makeText(context, "Connected: $trimmed", Toast.LENGTH_SHORT).show()
                                 showManualEmailDialog = false
                             }
                         },

@@ -25,25 +25,19 @@ class DriveBackupWorker(
         }
 
         val email = prefs.connectedEmail
-        val accountId = prefs.connectedAccountId
-
-        if (email.isNullOrBlank() || accountId.isNullOrBlank()) {
+        if (email.isNullOrBlank()) {
             Log.w(TAG, "No Google Account connected for auto-backup")
             prefs.lastSyncStatusMessage = "No Google Account connected"
             return Result.success()
         }
-
-        val authPrefs = applicationContext.getSharedPreferences("q_passauth_prefs", Context.MODE_PRIVATE)
-        val pin = (authPrefs.getString("lock_pin", "") ?: "").ifBlank { "0000" }
 
         return try {
             val storage = CsvStorage(applicationContext)
             val accounts = storage.loadTotpAccounts()
             val passwords = storage.loadPasswords()
 
-            val primaryId = email.lowercase().trim().ifBlank { accountId.lowercase().trim() }
             val jsonPayload = UniversalBackupHandler.exportToJson(accounts, passwords)
-            val encryptedBytes = DriveCryptoManager.encryptPayload(jsonPayload, primaryId, pin)
+            val jsonBytes = jsonPayload.toByteArray(Charsets.UTF_8)
 
             val tokenResult = GoogleDriveClient.getAccessToken(applicationContext, email)
             if (tokenResult.isFailure) {
@@ -51,9 +45,21 @@ class DriveBackupWorker(
                 prefs.lastSyncStatusMessage = "Auth failed: ${tokenResult.exceptionOrNull()?.message}"
                 return Result.retry()
             }
-            val token = tokenResult.getOrThrow()
+            var token = tokenResult.getOrThrow()
 
-            val existingFile = GoogleDriveClient.findBackupFile(token).getOrNull()
+            var findResult = GoogleDriveClient.findBackupFile(token)
+            if (findResult.exceptionOrNull() is GoogleDriveClient.DriveHttpException &&
+                (findResult.exceptionOrNull() as GoogleDriveClient.DriveHttpException).statusCode == 401
+            ) {
+                GoogleDriveClient.invalidateToken(applicationContext, email, token)
+                val retryTokenRes = GoogleDriveClient.getAccessToken(applicationContext, email)
+                if (retryTokenRes.isSuccess) {
+                    token = retryTokenRes.getOrThrow()
+                    findResult = GoogleDriveClient.findBackupFile(token)
+                }
+            }
+
+            val existingFile = findResult.getOrNull()
 
             // SAFETY: Do not overwrite cloud backup if local vault is empty
             if (accounts.isEmpty() && passwords.isEmpty() && existingFile != null && existingFile.sizeBytes > 50) {
@@ -62,11 +68,15 @@ class DriveBackupWorker(
                 return Result.success()
             }
 
-            val uploadResult = GoogleDriveClient.uploadBackup(token, encryptedBytes, existingFile?.id)
+            val targetFileId = if (existingFile?.name == GoogleDriveClient.BACKUP_FILENAME) existingFile.id else null
+            val uploadResult = GoogleDriveClient.uploadBackup(token, jsonBytes, targetFileId)
 
             if (uploadResult.isSuccess) {
+                if (existingFile != null && existingFile.name == GoogleDriveClient.LEGACY_BACKUP_FILENAME) {
+                    GoogleDriveClient.deleteFile(token, existingFile.id)
+                }
                 prefs.lastBackupTimeMillis = System.currentTimeMillis()
-                prefs.lastSyncStatusMessage = "Backed up successfully"
+                prefs.lastSyncStatusMessage = "Backed up ${passwords.size} passwords, ${accounts.size} 2FA"
                 Log.i(TAG, "Scheduled Google Drive backup completed successfully")
                 Result.success()
             } else {
